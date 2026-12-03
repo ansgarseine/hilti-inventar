@@ -1,4 +1,4 @@
-const CACHE_NAME = "hilti-flotte-v3";
+const CACHE_NAME = "hilti-flotte-v4";
 const APP_SHELL = [
   "./",
   "./index.html",

@@ -64,7 +64,8 @@
     .status-card h3 { margin: 0 0 9px; font-size: 1.15rem; }
     .status-card .device-name { display: block; font-size: 1.4rem; margin: 8px 0; }
     .status-card p { margin: 5px 0; color: #263039; overflow-wrap: anywhere; }
-    .status-card .primary { margin-top: 9px; }
+    .status-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 11px; }
+    .status-actions button { flex: 1 1 170px; }
     .result-photo, .device-photo { object-fit: cover; border-radius: 8px; background: var(--soft); }
     .result-photo { width: 100%; max-height: 230px; margin-top: 10px; }
     .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
@@ -390,7 +391,11 @@
               ${device.note ? `<p><strong>Notiz / Übergabe:</strong> ${escapeHtml(device.note)}</p>` : ""}
               ${device.owner ? `<p><strong>Eigentümer / Monteur:</strong> ${escapeHtml(device.owner)}</p>` : ""}
               ${device.photo ? `<img class="result-photo" src="${escapeHtml(device.photo)}" alt="Foto: ${escapeHtml(device.type)}">` : ""}
-              <button class="secondary" type="button" data-edit="${escapeHtml(device.id)}">Gerät bearbeiten</button>
+              <div class="status-actions">
+                <button class="secondary" type="button" data-edit="${escapeHtml(device.id)}">Gerät bearbeiten</button>
+                <button class="primary" type="button" data-next-scan>📷 Nächster Scan</button>
+                <button class="secondary" type="button" data-clear-search>✕ Schließen / Abbrechen</button>
+              </div>
             </article>`;
           }).join("");
         } else {
@@ -398,7 +403,11 @@
             <h3>⚠️ UNBEKANNTER CODE – Nicht in meiner Liste!</h3>
             <p><strong>Gescannter Code:</strong> ${escapeHtml(query.trim())}</p>
             ${extractHiltiTagId(query) ? `<p><strong>Hilti-Tag-ID:</strong> ${escapeHtml(extractHiltiTagId(query))}</p>` : ""}
-            <button class="primary" type="button" id="add-unknown">+ Jetzt meiner Liste hinzufügen</button>
+            <div class="status-actions">
+              <button class="primary" type="button" id="add-unknown">+ Jetzt meiner Liste hinzufügen</button>
+              <button class="secondary" type="button" data-next-scan>📷 Nächster Scan</button>
+              <button class="secondary" type="button" data-clear-search>✕ Schließen / Abbrechen</button>
+            </div>
           </article>`;
           $("#add-unknown").addEventListener("click", () => openForm({ serial: query.trim() }));
         }
@@ -584,6 +593,18 @@
         $("#start-scan").disabled = false;
         $("#torch-toggle").textContent = "🔦 Taschenlampe einschalten";
       }
+      async function startNextScan() {
+        await stopScanner();
+        $("#quick-search").value = "";
+        $("#scan-result").innerHTML = "";
+        await beginScanner();
+      }
+      async function clearSearchResult() {
+        await stopScanner();
+        $("#quick-search").value = "";
+        $("#scan-result").innerHTML = "";
+        $("#quick-search").focus();
+      }
       async function toggleTorch() {
         try {
           if (scannerMode === "html5" && scanner) {
@@ -676,6 +697,12 @@
       $("#stop-scan").addEventListener("click", stopScanner);
       $("#torch-toggle").addEventListener("click", toggleTorch);
       $("#quick-search").addEventListener("input", (event) => renderSearch(event.target.value));
+      $("#scan-result").addEventListener("click", (event) => {
+        const nextScan = event.target.closest("[data-next-scan]");
+        const clearSearch = event.target.closest("[data-clear-search]");
+        if (nextScan) startNextScan().catch((error) => notify(`Scanner konnte nicht gestartet werden: ${error.message}`));
+        if (clearSearch) clearSearchResult().catch((error) => notify(`Ergebnis konnte nicht geschlossen werden: ${error.message}`));
+      });
       $("#list-search").addEventListener("input", renderDevices);
       document.querySelectorAll(".filter-chip").forEach((button) => button.addEventListener("click", () => {
         currentFilter = button.dataset.filter;
