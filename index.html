@@ -1,0 +1,720 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#d71920">
+  <meta name="description" content="Werkzeugbestand auf der Baustelle scannen, verwalten und offline sichern.">
+  <title>Meine Hilti-Flotte – Scanner &amp; Inventar</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" href="./icon-192.png" type="image/png">
+  <style>
+    :root {
+      color-scheme: light;
+      --red: #d71920;
+      --red-dark: #a90f17;
+      --ink: #1e242b;
+      --muted: #59636e;
+      --line: #d8dde2;
+      --paper: #fff;
+      --soft: #f2f4f6;
+      --green: #136b36;
+      --green-bg: #e2f5e8;
+      --amber: #873900;
+      --amber-bg: #fff0dd;
+      font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+      font-synthesis: none;
+    }
+    * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
+    body { margin: 0; background: #edf0f2; color: var(--ink); }
+    button, input, select, textarea { font: inherit; }
+    button { cursor: pointer; }
+    .topbar { background: var(--ink); color: white; border-bottom: 5px solid var(--red); }
+    .topbar-inner { max-width: 1040px; margin: auto; padding: 18px 20px; display: flex; align-items: center; gap: 14px; }
+    .brand-mark { width: 48px; height: 48px; object-fit: contain; flex: 0 0 auto; }
+    .topbar h1 { font-size: clamp(1.05rem, 3.8vw, 1.5rem); line-height: 1.2; margin: 0; }
+    .topbar p { margin: 5px 0 0; color: #d6dade; font-size: .88rem; }
+    main { width: min(100% - 24px, 920px); margin: 20px auto 50px; }
+    .offline-note { padding: 10px 13px; border-radius: 9px; background: #e3eef9; color: #163d62; font-size: .88rem; margin-bottom: 14px; }
+    .panel { background: var(--paper); border: 1px solid var(--line); border-radius: 13px; padding: clamp(16px, 4vw, 24px); margin-bottom: 16px; box-shadow: 0 2px 8px #1e242b0d; }
+    h2 { font-size: 1.2rem; margin: 0 0 15px; }
+    .scan-button, .primary, .secondary, .danger, .install-button {
+      border: 0; border-radius: 9px; font-weight: 750; padding: 13px 16px; min-height: 48px;
+    }
+    .scan-button { width: 100%; background: var(--red); color: white; font-size: 1.12rem; min-height: 64px; }
+    .scan-button:hover, .primary:hover { background: var(--red-dark); }
+    .primary { background: var(--red); color: white; }
+    .secondary { background: var(--soft); color: var(--ink); border: 1px solid var(--line); }
+    .danger { background: #fff0f0; color: #a10f16; border: 1px solid #e8b6b8; }
+    .install-button { background: white; color: var(--ink); border: 1px solid #89939d; }
+    .search-label { display: block; font-weight: 700; margin: 16px 0 7px; }
+    input[type="search"], input[type="text"], input[type="date"], textarea, select {
+      width: 100%; min-height: 48px; padding: 11px 12px; color: var(--ink); background: white;
+      border: 1px solid #89939d; border-radius: 8px;
+    }
+    textarea { min-height: 82px; resize: vertical; }
+    .hint, .subtle { color: var(--muted); font-size: .88rem; }
+    #reader { display: none; margin-top: 15px; overflow: hidden; border-radius: 10px; background: #111; }
+    #reader video { object-fit: cover; }
+    .scanner-tools { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 10px; }
+    .status-card { padding: 16px; border-radius: 10px; margin-top: 15px; border: 2px solid currentColor; }
+    .status-card.known { color: var(--green); background: var(--green-bg); }
+    .status-card.unknown { color: var(--amber); background: var(--amber-bg); }
+    .status-card h3 { margin: 0 0 9px; font-size: 1.15rem; }
+    .status-card .device-name { display: block; font-size: 1.4rem; margin: 8px 0; }
+    .status-card p { margin: 5px 0; color: #263039; overflow-wrap: anywhere; }
+    .status-card .primary { margin-top: 9px; }
+    .result-photo, .device-photo { object-fit: cover; border-radius: 8px; background: var(--soft); }
+    .result-photo { width: 100%; max-height: 230px; margin-top: 10px; }
+    .section-heading { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+    .section-heading h2 { margin: 0; }
+    .count { background: var(--soft); border-radius: 99px; padding: 5px 10px; font-weight: 700; }
+    .filters { display: flex; gap: 8px; overflow-x: auto; padding: 14px 0 10px; }
+    .filter-chip { border-radius: 99px; background: white; border: 1px solid #8a939d; padding: 8px 13px; white-space: nowrap; color: var(--ink); }
+    .filter-chip[aria-pressed="true"] { color: white; background: var(--ink); border-color: var(--ink); }
+    .device-list { display: grid; gap: 10px; }
+    .device { border: 1px solid var(--line); border-radius: 10px; padding: 13px; display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: start; }
+    .device-icon { font-size: 1.65rem; }
+    .device h3 { margin: 0 0 4px; font-size: 1.04rem; overflow-wrap: anywhere; }
+    .device p { margin: 3px 0; color: var(--muted); font-size: .9rem; overflow-wrap: anywhere; }
+    .device-photo { width: 64px; height: 64px; grid-column: 1 / 2; grid-row: 2; }
+    .device-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: end; }
+    .device-actions button { min-height: 40px; padding: 8px 10px; }
+    .backup-buttons { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 13px; }
+    .backup-buttons button { flex: 1 1 185px; }
+    .empty { color: var(--muted); padding: 18px 8px; text-align: center; }
+    .toast { position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 20; max-width: calc(100vw - 24px); background: var(--ink); color: white; border-radius: 10px; padding: 12px 16px; box-shadow: 0 4px 20px #0004; }
+    dialog { width: min(600px, calc(100% - 20px)); max-height: min(92dvh, 900px); overflow: auto; border: 0; border-radius: 14px; padding: 0; box-shadow: 0 12px 50px #0006; }
+    dialog::backdrop { background: #1119; }
+    .dialog-inner { padding: 20px; }
+    .dialog-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin-bottom: 15px; }
+    .dialog-head h2 { margin: 0; }
+    .close-button { border: 0; border-radius: 50%; width: 42px; height: 42px; background: var(--soft); font-size: 1.25rem; }
+    .field { margin-bottom: 14px; }
+    .field label, .field-label { display: block; margin-bottom: 6px; font-weight: 700; }
+    .checkbox-label { display: flex; align-items: flex-start; gap: 9px; font-weight: 500 !important; }
+    .checkbox-label input { width: 20px; height: 20px; margin: 0; flex: 0 0 auto; }
+    .category-buttons { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+    .category-button { border: 1px solid #89939d; border-radius: 8px; background: white; color: var(--ink); padding: 11px 8px; font-weight: 700; }
+    .category-button[aria-pressed="true"] { border: 2px solid var(--red); background: #fff1f1; }
+    .suggestions { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 8px; }
+    .suggestion { border: 1px solid var(--line); background: var(--soft); border-radius: 99px; padding: 7px 10px; }
+    .photo-preview { width: 100%; max-height: 200px; object-fit: contain; margin-top: 8px; border-radius: 8px; }
+    .form-actions { display: flex; justify-content: space-between; gap: 9px; margin-top: 18px; }
+    .form-actions button { flex: 1; }
+    .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
+    @media (max-width: 520px) {
+      main { width: min(100% - 16px, 920px); margin-top: 10px; }
+      .topbar-inner { padding: 13px 14px; }
+      .device { grid-template-columns: auto 1fr; }
+      .device-actions { grid-column: 1 / -1; justify-content: start; }
+    }
+    @media print {
+      body { background: white; }
+      .topbar, #scanner-panel, #backup-panel, .filters, .device-actions, #list-search, .section-heading .count, .offline-note { display: none !important; }
+      main { width: 100%; margin: 0; }
+      .panel { border: 0; box-shadow: none; padding: 0; }
+      .device-list { grid-template-columns: 1fr 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <img class="brand-mark" src="./icon-192.png" alt="">
+      <div>
+        <h1>Meine Hilti-Flotte – Scanner &amp; Inventar</h1>
+        <p>Werkzeug erfassen. Bestand im Blick behalten. Auch offline.</p>
+      </div>
+    </div>
+  </header>
+  <main>
+    <div class="offline-note" id="offline-note">Dein Bestand bleibt auf diesem Gerät gespeichert. Kamera und installierte Bibliotheken funktionieren offline, sobald die App einmal geladen wurde.</div>
+    <section class="panel" id="scanner-panel" aria-labelledby="scan-title">
+      <h2 id="scan-title">Gerät erkennen</h2>
+      <button class="scan-button" id="start-scan" type="button">📷 Code mit Kamera scannen</button>
+      <div id="reader" aria-label="Kamerabild für den Codescanner"></div>
+      <div class="scanner-tools" id="scanner-tools" hidden>
+        <button class="secondary" id="torch-toggle" type="button">🔦 Taschenlampe einschalten</button>
+        <button class="secondary" id="stop-scan" type="button">Scanner schließen</button>
+      </div>
+      <label class="search-label" for="quick-search">Seriennummer oder Code manuell suchen</label>
+      <input id="quick-search" type="search" autocomplete="off" placeholder="Code scannen oder letzte 4 Ziffern eingeben">
+      <div class="hint">Auch die letzten vier Stellen einer Seriennummer finden passende Geräte.</div>
+      <div id="scan-result" aria-live="polite"></div>
+    </section>
+
+    <section class="panel" aria-labelledby="inventory-title">
+      <div class="section-heading">
+        <h2 id="inventory-title">Mein Bestand</h2>
+        <span class="count" id="device-count">0 Geräte</span>
+      </div>
+      <label class="visually-hidden" for="list-search">Bestand durchsuchen</label>
+      <input id="list-search" type="search" placeholder="Bestand durchsuchen …">
+      <div class="filters" role="group" aria-label="Bestand nach Kategorie filtern">
+        <button class="filter-chip" data-filter="all" aria-pressed="true">Alle</button>
+        <button class="filter-chip" data-filter="maschine" aria-pressed="false">🛠️ Maschinen</button>
+        <button class="filter-chip" data-filter="akku" aria-pressed="false">🔋 Akkus</button>
+        <button class="filter-chip" data-filter="ladegeraet" aria-pressed="false">⚡ Ladegeräte</button>
+        <button class="filter-chip" data-filter="zubehoer" aria-pressed="false">🧰 Koffer / Zubehör</button>
+      </div>
+      <div class="device-list" id="device-list"></div>
+    </section>
+
+    <section class="panel" id="backup-panel" aria-labelledby="backup-title">
+      <h2 id="backup-title">Sicherung &amp; Inventarliste</h2>
+      <div class="subtle">Exportiere ein JSON-Backup für den Handywechsel oder erstelle eine druckfertige PDF-Inventarliste.</div>
+      <div class="backup-buttons">
+        <button class="secondary" id="export-json" type="button">⬇ JSON-Backup exportieren</button>
+        <button class="secondary" id="import-json" type="button">⬆ JSON-Backup importieren</button>
+        <button class="secondary" id="export-pdf" type="button">▤ PDF-Inventarliste erstellen</button>
+        <button class="install-button" id="install-app" type="button" hidden>App installieren</button>
+      </div>
+      <input class="visually-hidden" id="backup-file" type="file" accept="application/json,.json">
+    </section>
+  </main>
+  <dialog id="device-dialog">
+    <form class="dialog-inner" id="device-form">
+      <div class="dialog-head">
+        <h2 id="form-title">Gerät hinzufügen</h2>
+        <button class="close-button" id="close-dialog" type="button" aria-label="Schließen">×</button>
+      </div>
+      <input type="hidden" id="edit-id">
+      <div class="field">
+        <label for="device-serial">Code-ID / Seriennummer *</label>
+        <input id="device-serial" type="text" required maxlength="160" autocomplete="off">
+      </div>
+      <div class="field">
+        <span class="field-label">Kategorie *</span>
+        <div class="category-buttons" role="group" aria-label="Gerätekategorie">
+          <button type="button" class="category-button" data-category="maschine" aria-pressed="true">🛠️ Maschine</button>
+          <button type="button" class="category-button" data-category="akku" aria-pressed="false">🔋 Akku</button>
+          <button type="button" class="category-button" data-category="ladegeraet" aria-pressed="false">⚡ Ladegerät</button>
+          <button type="button" class="category-button" data-category="zubehoer" aria-pressed="false">🧰 Koffer / Zubehör</button>
+        </div>
+      </div>
+      <div class="field">
+        <label for="device-type">Gerätetyp / Bezeichnung *</label>
+        <input id="device-type" type="text" required maxlength="120" placeholder="z. B. TE 6-22">
+        <div class="suggestions" id="type-suggestions"></div>
+      </div>
+      <div class="field">
+        <label for="device-owner">Eigentümer / Monteur</label>
+        <input id="device-owner" type="text" maxlength="100" placeholder="Ansgar">
+        <label class="checkbox-label" for="remember-owner"><input id="remember-owner" type="checkbox"> Diesen Namen als meinen Standardnamen merken</label>
+      </div>
+      <div class="field">
+        <label for="device-note">Notiz / Übergabedatum</label>
+        <textarea id="device-note" maxlength="500" placeholder="z. B. Flottentausch 04.12.2026"></textarea>
+      </div>
+      <div class="field">
+        <label for="device-photo-input">Gerätefoto (optional)</label>
+        <input id="device-photo-input" type="file" accept="image/*" capture="environment">
+        <img id="photo-preview" class="photo-preview" alt="Vorschau des ausgewählten Gerätefotos" hidden>
+        <button class="secondary" id="remove-photo" type="button" hidden>Foto entfernen</button>
+      </div>
+      <div class="form-actions">
+        <button class="secondary" id="cancel-form" type="button">Abbrechen</button>
+        <button class="primary" type="submit">Gerät speichern</button>
+      </div>
+    </form>
+  </dialog>
+  <div id="toast" class="toast" role="status" hidden></div>
+  <script src="./vendor/html5-qrcode.min.js"></script>
+  <script src="./vendor/jspdf.umd.min.js"></script>
+  <script>
+    (() => {
+      "use strict";
+      const DB_NAME = "hilti-inventar";
+      const DB_VERSION = 1;
+      const categories = {
+        maschine: { label: "Maschine", icon: "🛠️" },
+        akku: { label: "Akku", icon: "🔋" },
+        ladegeraet: { label: "Ladegerät", icon: "⚡" },
+        zubehoer: { label: "Koffer / Zubehör", icon: "🧰" }
+      };
+      const suggestions = {
+        maschine: ["TE 6-22", "SF 6H-22", "TE 30-22", "AG 6D-22"],
+        akku: ["B 22-85", "B 22-170", "B 22-255"],
+        ladegeraet: ["C 4/36-350", "C 6-22", "C 8-22"],
+        zubehoer: ["Hilti Koffer", "ON!Track Tag", "Zubehör"]
+      };
+      const $ = (selector) => document.querySelector(selector);
+      const dbPromise = new Promise((resolve, reject) => {
+        const request = indexedDB.open(DB_NAME, DB_VERSION);
+        request.onupgradeneeded = () => {
+          const db = request.result;
+          if (!db.objectStoreNames.contains("devices")) db.createObjectStore("devices", { keyPath: "id" });
+          if (!db.objectStoreNames.contains("settings")) db.createObjectStore("settings", { keyPath: "key" });
+        };
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error || new Error("Lokaler Speicher konnte nicht geöffnet werden."));
+      });
+      let devices = [];
+      let currentFilter = "all";
+      let selectedCategory = "maschine";
+      let currentPhoto = "";
+      let scanner = null;
+      let nativeStream = null;
+      let nativeFrame = 0;
+      let scannerMode = "";
+      let torchOn = false;
+      let ownName = "Ansgar";
+      let deferredInstall = null;
+      let toastTimer;
+
+      function store(storeName, mode, action) {
+        return dbPromise.then((db) => new Promise((resolve, reject) => {
+          const transaction = db.transaction(storeName, mode);
+          const request = action(transaction.objectStore(storeName));
+          request.onsuccess = () => resolve(request.result);
+          request.onerror = () => reject(request.error || new Error("Lokaler Speichervorgang fehlgeschlagen."));
+          transaction.onabort = () => reject(transaction.error || new Error("Lokaler Speichervorgang abgebrochen."));
+        }));
+      }
+      const getAllDevices = () => store("devices", "readonly", (items) => items.getAll());
+      const getDevice = (id) => store("devices", "readonly", (items) => items.get(id));
+      const putDevice = (device) => store("devices", "readwrite", (items) => items.put(device));
+      const deleteDevice = (id) => store("devices", "readwrite", (items) => items.delete(id));
+      const readSetting = (key) => store("settings", "readonly", (items) => items.get(key));
+      const writeSetting = (key, value) => store("settings", "readwrite", (items) => items.put({ key, value }));
+
+      function notify(message) {
+        const toast = $("#toast");
+        toast.textContent = message;
+        toast.hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { toast.hidden = true; }, 3500);
+      }
+      function escapeHtml(value) {
+        return String(value ?? "").replace(/[&<>"']/g, (char) => ({
+          "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+        })[char]);
+      }
+      function normalize(value) {
+        return String(value || "").trim().toLocaleLowerCase("de");
+      }
+      function formatDate(value) {
+        if (!value) return "";
+        const date = new Date(value);
+        return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("de-DE");
+      }
+      function safeCategory(device) {
+        return categories[device.category] || categories.maschine;
+      }
+      async function refreshDevices() {
+        devices = await getAllDevices();
+        devices.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+        renderDevices();
+      }
+      function renderDevices() {
+        const query = normalize($("#list-search").value);
+        const visible = devices.filter((device) => {
+          const matchesCategory = currentFilter === "all" || device.category === currentFilter;
+          const haystack = normalize([device.serial, device.type, device.owner, device.note].join(" "));
+          return matchesCategory && (!query || haystack.includes(query));
+        });
+        $("#device-count").textContent = `${devices.length} ${devices.length === 1 ? "Gerät" : "Geräte"}`;
+        const list = $("#device-list");
+        if (!visible.length) {
+          list.innerHTML = `<div class="empty">${devices.length ? "Keine passenden Geräte gefunden." : "Noch keine Geräte gespeichert. Scanne einen Code oder füge dein erstes Gerät hinzu."}</div>`;
+          return;
+        }
+        list.innerHTML = visible.map((device) => {
+          const category = safeCategory(device);
+          const details = [category.label, `Code: ${device.serial}`, device.owner ? `Zugeordnet: ${device.owner}` : "", device.note || ""].filter(Boolean);
+          return `<article class="device">
+            ${device.photo ? `<img class="device-photo" src="${escapeHtml(device.photo)}" alt="Foto: ${escapeHtml(device.type)}">` : `<span class="device-icon" aria-hidden="true">${category.icon}</span>`}
+            <div><h3>${category.icon} ${escapeHtml(device.type || "Gerät")}</h3><p>${details.map(escapeHtml).join(" · ")}</p></div>
+            <div class="device-actions">
+              <button class="secondary" type="button" data-edit="${escapeHtml(device.id)}" aria-label="Bearbeiten: ${escapeHtml(device.type)}">Bearbeiten</button>
+              <button class="danger" type="button" data-delete="${escapeHtml(device.id)}" aria-label="Löschen: ${escapeHtml(device.type)}">Löschen</button>
+            </div>
+          </article>`;
+        }).join("");
+      }
+      function findMatches(query) {
+        const q = normalize(query);
+        if (!q) return [];
+        return devices.filter((device) => {
+          const serial = normalize(device.serial);
+          return serial === q || serial.includes(q) || (q.length >= 3 && serial.endsWith(q));
+        });
+      }
+      function renderSearch(query) {
+        const result = $("#scan-result");
+        if (!query.trim()) {
+          result.innerHTML = "";
+          return;
+        }
+        const matches = findMatches(query);
+        if (matches.length) {
+          result.innerHTML = matches.map((device) => {
+            const category = safeCategory(device);
+            const owner = normalize(device.owner);
+            return `<article class="status-card known">
+              <h3>${owner && owner !== normalize(ownName) ? `ℹ️ ZUGEORDNET AN: ${escapeHtml(device.owner)}` : "✅ MEIN GERÄT"}</h3>
+              <span class="device-name">${category.icon} ${escapeHtml(device.type)}</span>
+              <p><strong>Kategorie:</strong> ${escapeHtml(category.label)}</p>
+              <p><strong>Seriennummer / Code:</strong> ${escapeHtml(device.serial)}</p>
+              ${device.note ? `<p><strong>Notiz / Übergabe:</strong> ${escapeHtml(device.note)}</p>` : ""}
+              ${device.owner ? `<p><strong>Eigentümer / Monteur:</strong> ${escapeHtml(device.owner)}</p>` : ""}
+              ${device.photo ? `<img class="result-photo" src="${escapeHtml(device.photo)}" alt="Foto: ${escapeHtml(device.type)}">` : ""}
+              <button class="secondary" type="button" data-edit="${escapeHtml(device.id)}">Gerät bearbeiten</button>
+            </article>`;
+          }).join("");
+        } else {
+          result.innerHTML = `<article class="status-card unknown">
+            <h3>⚠️ UNBEKANNTER CODE – Nicht in meiner Liste!</h3>
+            <p><strong>Gescannter Code:</strong> ${escapeHtml(query.trim())}</p>
+            <button class="primary" type="button" id="add-unknown">+ Jetzt meiner Liste hinzufügen</button>
+          </article>`;
+          $("#add-unknown").addEventListener("click", () => openForm({ serial: query.trim() }));
+        }
+      }
+      async function getOwnName() {
+        const saved = await readSetting("ownName");
+        ownName = saved?.value || ownName;
+        return ownName;
+      }
+      async function openForm(device = {}) {
+        const isEdit = Boolean(device.id);
+        $("#form-title").textContent = isEdit ? "Gerät bearbeiten" : "Gerät hinzufügen";
+        $("#edit-id").value = device.id || "";
+        $("#device-serial").value = device.serial || "";
+        $("#device-type").value = device.type || "";
+        $("#device-note").value = device.note || "";
+        $("#device-owner").value = device.owner || await getOwnName();
+        $("#remember-owner").checked = false;
+        currentPhoto = device.photo || "";
+        $("#device-photo-input").value = "";
+        renderPhoto();
+        setCategory(device.category || "maschine");
+        $("#device-dialog").showModal();
+      }
+      function setCategory(category) {
+        selectedCategory = categories[category] ? category : "maschine";
+        document.querySelectorAll(".category-button").forEach((button) => {
+          button.setAttribute("aria-pressed", String(button.dataset.category === selectedCategory));
+        });
+        $("#type-suggestions").innerHTML = (suggestions[selectedCategory] || []).map((name) =>
+          `<button class="suggestion" type="button" data-suggestion="${escapeHtml(name)}">${escapeHtml(name)}</button>`
+        ).join("");
+      }
+      function renderPhoto() {
+        const preview = $("#photo-preview");
+        preview.hidden = !currentPhoto;
+        preview.src = currentPhoto || "";
+        $("#remove-photo").hidden = !currentPhoto;
+      }
+      async function compressPhoto(file) {
+        const image = await createImageBitmap(file);
+        const maxSide = 700;
+        const scale = Math.min(1, maxSide / Math.max(image.width, image.height));
+        const canvas = document.createElement("canvas");
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        const context = canvas.getContext("2d", { alpha: false });
+        if (!context) throw new Error("Foto konnte nicht verarbeitet werden.");
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        image.close();
+        return new Promise((resolve, reject) => canvas.toBlob((blob) => {
+          if (!blob) return reject(new Error("Foto konnte nicht komprimiert werden."));
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(reader.error || new Error("Foto konnte nicht gelesen werden."));
+          reader.readAsDataURL(blob);
+        }, "image/jpeg", 0.72));
+      }
+      async function saveForm(event) {
+        event.preventDefault();
+        const serial = $("#device-serial").value.trim();
+        const type = $("#device-type").value.trim();
+        if (!serial || !type) {
+          notify("Bitte Code/Seriennummer und Gerätetyp ausfüllen.");
+          return;
+        }
+        const owner = $("#device-owner").value.trim();
+        const id = $("#edit-id").value || (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+        const previous = devices.find((device) => device.id === id);
+        const device = {
+          id, serial, category: selectedCategory, type, owner,
+          note: $("#device-note").value.trim(), photo: currentPhoto,
+          updatedAt: new Date().toISOString(), createdAt: previous?.createdAt || new Date().toISOString()
+        };
+        await putDevice(device);
+        if ($("#remember-owner").checked && owner) {
+          ownName = owner;
+          await writeSetting("ownName", owner);
+        }
+        $("#device-dialog").close();
+        await refreshDevices();
+        renderSearch(serial);
+        notify("Gerät gespeichert.");
+      }
+      async function beginScanner() {
+        if (!window.isSecureContext && location.hostname !== "localhost") {
+          notify("Die Kamera benötigt eine sichere Verbindung (HTTPS).");
+          return;
+        }
+        $("#reader").style.display = "block";
+        $("#scanner-tools").hidden = false;
+        $("#start-scan").disabled = true;
+        try {
+          if (typeof Html5Qrcode === "function") {
+            scanner = new Html5Qrcode("reader", { formatsToSupport: [
+              Html5QrcodeSupportedFormats.QR_CODE, Html5QrcodeSupportedFormats.DATA_MATRIX,
+              Html5QrcodeSupportedFormats.CODE_128, Html5QrcodeSupportedFormats.CODE_39,
+              Html5QrcodeSupportedFormats.CODE_93, Html5QrcodeSupportedFormats.EAN_13,
+              Html5QrcodeSupportedFormats.EAN_8, Html5QrcodeSupportedFormats.UPC_A,
+              Html5QrcodeSupportedFormats.UPC_E, Html5QrcodeSupportedFormats.ITF
+            ], verbose: false });
+            scannerMode = "html5";
+            await scanner.start({ facingMode: "environment" }, { fps: 12, qrbox: { width: 260, height: 210 }, aspectRatio: 1.4 },
+              async (decoded) => {
+                $("#quick-search").value = decoded;
+                renderSearch(decoded);
+                await stopScanner();
+                notify("Code erkannt.");
+              }, () => {});
+          } else {
+            await startNativeScanner();
+          }
+        } catch (error) {
+          if (scannerMode === "html5") {
+            try { await scanner?.clear(); } catch (cleanupError) { console.error("Scanner cleanup failed", cleanupError); }
+            scanner = null;
+            $("#reader").innerHTML = '<video id="native-video" muted playsinline aria-label="Kamerabild"></video>';
+            try {
+              await startNativeScanner();
+              return;
+            } catch (nativeError) {
+              $("#reader").style.display = "none";
+              $("#scanner-tools").hidden = true;
+              $("#start-scan").disabled = false;
+              notify(`Kamera konnte nicht gestartet werden: ${nativeError.message || error.message}`);
+              return;
+            }
+          }
+          $("#reader").style.display = "none";
+          $("#scanner-tools").hidden = true;
+          $("#start-scan").disabled = false;
+          notify(`Scanner konnte nicht gestartet werden: ${error.message}`);
+        }
+      }
+      async function startNativeScanner() {
+        if (!("BarcodeDetector" in window)) throw new Error("Dieser Browser unterstützt den Scanner nicht. Bitte Chrome oder Edge verwenden.");
+        const supported = await BarcodeDetector.getSupportedFormats();
+        const formats = ["qr_code", "data_matrix", "code_128", "code_39", "code_93", "ean_13", "ean_8", "upc_a", "upc_e", "itf"].filter((format) => supported.includes(format));
+        if (!formats.length) throw new Error("Keine unterstützten Barcode-Formate gefunden.");
+        const detector = new BarcodeDetector({ formats });
+        nativeStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: "environment" } }, audio: false });
+        const video = $("#native-video") || Object.assign(document.createElement("video"), { id: "native-video", muted: true, playsInline: true });
+        if (!video.isConnected) $("#reader").append(video);
+        video.srcObject = nativeStream;
+        await video.play();
+        scannerMode = "native";
+        const scanFrame = async () => {
+          if (scannerMode !== "native") return;
+          try {
+            const codes = await detector.detect(video);
+            if (codes.length) {
+              $("#quick-search").value = codes[0].rawValue;
+              renderSearch(codes[0].rawValue);
+              await stopScanner();
+              notify("Code erkannt.");
+              return;
+            }
+          } catch (error) { console.error("Barcode-Erkennung fehlgeschlagen", error); }
+          nativeFrame = requestAnimationFrame(scanFrame);
+        };
+        nativeFrame = requestAnimationFrame(scanFrame);
+      }
+      async function stopScanner() {
+        if (scannerMode === "html5" && scanner) {
+          try { if (scanner.isScanning) await scanner.stop(); } catch (error) { console.error("Scanner stop failed", error); }
+          try { await scanner.clear(); } catch (error) { console.error("Scanner cleanup failed", error); }
+          scanner = null;
+        }
+        if (nativeStream) {
+          cancelAnimationFrame(nativeFrame);
+          nativeStream.getTracks().forEach((track) => track.stop());
+          nativeStream = null;
+        }
+        scannerMode = "";
+        torchOn = false;
+        $("#reader").style.display = "none";
+        $("#reader").innerHTML = "";
+        $("#scanner-tools").hidden = true;
+        $("#start-scan").disabled = false;
+        $("#torch-toggle").textContent = "🔦 Taschenlampe einschalten";
+      }
+      async function toggleTorch() {
+        try {
+          if (scannerMode === "html5" && scanner) {
+            const capabilities = scanner.getRunningTrackCapabilities();
+            if (!capabilities.torch) throw new Error("Die Taschenlampe wird von dieser Kamera nicht unterstützt.");
+            torchOn = !torchOn;
+            await scanner.applyVideoConstraints({ advanced: [{ torch: torchOn }] });
+          } else if (scannerMode === "native" && nativeStream) {
+            const track = nativeStream.getVideoTracks()[0];
+            if (!track.getCapabilities?.().torch) throw new Error("Die Taschenlampe wird von dieser Kamera nicht unterstützt.");
+            torchOn = !torchOn;
+            await track.applyConstraints({ advanced: [{ torch: torchOn }] });
+          } else {
+            throw new Error("Scanner ist nicht aktiv.");
+          }
+          $("#torch-toggle").textContent = torchOn ? "🔦 Taschenlampe ausschalten" : "🔦 Taschenlampe einschalten";
+        } catch (error) { notify(error.message || "Taschenlampe konnte nicht geschaltet werden."); }
+      }
+      function download(filename, content, type) {
+        const url = URL.createObjectURL(new Blob([content], { type }));
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = filename;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+      function exportJson() {
+        const backup = { format: "meine-hilti-flotte", version: 1, exportedAt: new Date().toISOString(), devices };
+        download(`hilti-inventar-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(backup, null, 2), "application/json");
+      }
+      function validImportedDevice(device) {
+        return device && typeof device === "object" && typeof device.serial === "string" && device.serial.trim() &&
+          typeof device.type === "string" && device.type.trim() && categories[device.category];
+      }
+      async function importJson(file) {
+        const parsed = JSON.parse(await file.text());
+        const incoming = Array.isArray(parsed) ? parsed : parsed?.devices;
+        if (!Array.isArray(incoming) || !incoming.every(validImportedDevice)) throw new Error("Backup-Format ungültig. Erwartet wird ein Hilti-Inventar-JSON mit gültigen Geräten.");
+        const existingBySerial = new Map(devices.map((device) => [normalize(device.serial), device]));
+        for (const raw of incoming) {
+          const duplicate = existingBySerial.get(normalize(raw.serial));
+          const device = {
+            ...raw,
+            id: duplicate?.id || raw.id || (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`),
+            updatedAt: raw.updatedAt || new Date().toISOString(),
+            createdAt: raw.createdAt || new Date().toISOString()
+          };
+          await putDevice(device);
+          existingBySerial.set(normalize(device.serial), device);
+        }
+        await refreshDevices();
+        notify(`${incoming.length} Geräte aus dem Backup importiert.`);
+      }
+      function exportPdf() {
+        if (!devices.length) { notify("Der Bestand ist noch leer."); return; }
+        if (!window.jspdf?.jsPDF) {
+          notify("PDF-Bibliothek ist nicht verfügbar. Bitte Seite erneut laden.");
+          return;
+        }
+        const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
+        pdf.setFont("helvetica", "bold");
+        pdf.setFontSize(18);
+        pdf.text("Meine Hilti-Flotte – Inventarliste", 15, 18);
+        pdf.setFont("helvetica", "normal");
+        pdf.setFontSize(10);
+        pdf.text(`Erstellt am ${new Date().toLocaleDateString("de-DE")} · ${devices.length} Geräte`, 15, 25);
+        let y = 35;
+        for (const [index, device] of devices.entries()) {
+          const category = safeCategory(device);
+          const lines = [
+            `${index + 1}. ${device.type} (${category.label})`,
+            `Code / Seriennummer: ${device.serial}`,
+            `Eigentümer / Monteur: ${device.owner || "Nicht zugeordnet"}`,
+            ...(device.note ? [`Notiz / Übergabe: ${device.note}`] : [])
+          ];
+          const wrapped = lines.flatMap((line) => pdf.splitTextToSize(line, 178));
+          const blockHeight = wrapped.length * 5 + 5;
+          if (y + blockHeight > 280) { pdf.addPage(); y = 18; }
+          pdf.setFont("helvetica", "bold");
+          pdf.text(wrapped[0], 15, y);
+          pdf.setFont("helvetica", "normal");
+          if (wrapped.length > 1) pdf.text(wrapped.slice(1), 15, y + 5);
+          y += blockHeight;
+        }
+        pdf.save(`hilti-inventar-${new Date().toISOString().slice(0, 10)}.pdf`);
+      }
+
+      $("#start-scan").addEventListener("click", beginScanner);
+      $("#stop-scan").addEventListener("click", stopScanner);
+      $("#torch-toggle").addEventListener("click", toggleTorch);
+      $("#quick-search").addEventListener("input", (event) => renderSearch(event.target.value));
+      $("#list-search").addEventListener("input", renderDevices);
+      document.querySelectorAll(".filter-chip").forEach((button) => button.addEventListener("click", () => {
+        currentFilter = button.dataset.filter;
+        document.querySelectorAll(".filter-chip").forEach((chip) => chip.setAttribute("aria-pressed", String(chip === button)));
+        renderDevices();
+      }));
+      document.querySelectorAll(".category-button").forEach((button) => button.addEventListener("click", () => setCategory(button.dataset.category)));
+      $("#type-suggestions").addEventListener("click", (event) => {
+        const suggestion = event.target.closest("[data-suggestion]");
+        if (suggestion) $("#device-type").value = suggestion.dataset.suggestion;
+      });
+      $("#device-list").addEventListener("click", async (event) => {
+        const edit = event.target.closest("[data-edit]");
+        const remove = event.target.closest("[data-delete]");
+        if (edit) {
+          const device = await getDevice(edit.dataset.edit);
+          if (device) await openForm(device);
+        }
+        if (remove) {
+          const device = await getDevice(remove.dataset.delete);
+          if (device && window.confirm(`„${device.type}“ wirklich aus dem Bestand löschen?`)) {
+            await deleteDevice(device.id);
+            await refreshDevices();
+            renderSearch($("#quick-search").value);
+            notify("Gerät gelöscht.");
+          }
+        }
+      });
+      $("#device-form").addEventListener("submit", (event) => saveForm(event).catch((error) => notify(`Speichern fehlgeschlagen: ${error.message}`)));
+      $("#close-dialog").addEventListener("click", () => $("#device-dialog").close());
+      $("#cancel-form").addEventListener("click", () => $("#device-dialog").close());
+      $("#device-photo-input").addEventListener("change", async (event) => {
+        const [file] = event.target.files;
+        if (!file) return;
+        try { currentPhoto = await compressPhoto(file); renderPhoto(); }
+        catch (error) { notify(`Foto konnte nicht verarbeitet werden: ${error.message}`); }
+      });
+      $("#remove-photo").addEventListener("click", () => { currentPhoto = ""; renderPhoto(); });
+      $("#export-json").addEventListener("click", exportJson);
+      $("#import-json").addEventListener("click", () => $("#backup-file").click());
+      $("#backup-file").addEventListener("change", async (event) => {
+        const [file] = event.target.files;
+        if (!file) return;
+        try { await importJson(file); }
+        catch (error) { notify(`Import fehlgeschlagen: ${error.message}`); }
+        finally { event.target.value = ""; }
+      });
+      $("#export-pdf").addEventListener("click", exportPdf);
+      $("#install-app").addEventListener("click", async () => {
+        if (!deferredInstall) return;
+        deferredInstall.prompt();
+        await deferredInstall.userChoice;
+        deferredInstall = null;
+        $("#install-app").hidden = true;
+      });
+      window.addEventListener("beforeinstallprompt", (event) => {
+        event.preventDefault();
+        deferredInstall = event;
+        $("#install-app").hidden = false;
+      });
+      window.addEventListener("appinstalled", () => notify("App wurde installiert."));
+      window.addEventListener("online", () => { $("#offline-note").textContent = "Du bist online. Dein Bestand bleibt weiterhin nur auf diesem Gerät gespeichert."; });
+      window.addEventListener("offline", () => { $("#offline-note").textContent = "Offline-Modus: Dein Bestand ist lokal verfügbar. Kamera und Scanner sind einsatzbereit."; });
+      window.addEventListener("pagehide", () => { stopScanner(); });
+
+      refreshDevices().catch((error) => notify(`Bestand konnte nicht geladen werden: ${error.message}`));
+      getOwnName().catch((error) => notify(`Standardname konnte nicht geladen werden: ${error.message}`));
+      if ("serviceWorker" in navigator && location.protocol !== "file:") {
+        navigator.serviceWorker.register("./sw.js").catch((error) => {
+          console.error("Service Worker registration failed", error);
+          notify("Offline-Speicherung konnte nicht aktiviert werden.");
+        });
+      }
+    })();
+  </script>
+</body>
+</html>
