@@ -197,12 +197,12 @@
       <div class="field">
         <label for="device-type">Gerätetyp / Bezeichnung *</label>
         <input id="device-type" type="text" required maxlength="120" placeholder="z. B. TE 6-22">
-        <div class="suggestions" id="type-suggestions"></div>
+        <div class="suggestions" id="type-suggestions" aria-label="Gerätetyp als Schnell-Chip auswählen"></div>
       </div>
       <div class="field">
         <label for="device-owner">Eigentümer / Monteur</label>
         <input id="device-owner" type="text" maxlength="100" placeholder="Ansgar">
-        <label class="checkbox-label" for="remember-owner"><input id="remember-owner" type="checkbox"> Diesen Namen als meinen Standardnamen merken</label>
+        <label class="checkbox-label" for="remember-owner"><input id="remember-owner" type="checkbox"> Diesen Namen als meinen persönlichen Standardnamen speichern</label>
       </div>
       <div class="field">
         <label for="device-note">Notiz / Übergabedatum</label>
@@ -235,8 +235,8 @@
         zubehoer: { label: "Koffer / Zubehör", icon: "🧰" }
       };
       const suggestions = {
-        maschine: ["TE 6-22", "SF 6H-22", "TE 30-22", "AG 6D-22"],
-        akku: ["B 22-85", "B 22-170", "B 22-255"],
+        maschine: ["TE 6-22", "TE 30-22", "TE 2-22", "SF 6H-22", "SF 4-22", "SID 4-22", "AG 4S-22", "SC 30WR-22", "PM 30-MG"],
+        akku: ["B 22-55", "B 22-85", "B 22-110", "B 22-170", "B 22-255"],
         ladegeraet: ["C 4/36-350", "C 6-22", "C 8-22"],
         zubehoer: ["Hilti Koffer", "ON!Track Tag", "Zubehör"]
       };
@@ -334,12 +334,40 @@
           </article>`;
         }).join("");
       }
+      function extractHiltiTagId(value) {
+        const code = String(value || "").trim();
+        const match = /(?:(?:[a-z][a-z\d+.-]*:\/\/|:\/\/))?(?:[a-z\d-]+\.)*hilti\.com(?::\d+)?(?:\/[^\s?#]*)?(?:\?[^\s#]*)?(?:#[^\s]*)?/i.exec(code);
+        if (!match || (match.index > 0 && /[a-z\d.-]/i.test(code[match.index - 1]))) return "";
+        let url;
+        try {
+          const value = match[0];
+          url = new URL(value.startsWith("://") ? `https${value}` : value.startsWith("//") ? `https:${value}` : /^[a-z][a-z\d+.-]*:\/\//i.test(value) ? value : `https://${value}`);
+        } catch {
+          return "";
+        }
+        if (url.hostname !== "hilti.com" && !url.hostname.endsWith(".hilti.com")) return "";
+        const idParameters = new Set(["tagid", "tag_id", "tag-id", "tag", "assetid", "asset_id", "asset-id", "id", "code"]);
+        for (const [key, id] of url.searchParams) {
+          if (idParameters.has(key.toLocaleLowerCase("en")) && id.trim()) return id.trim();
+        }
+        const ignoredSegments = new Set(["ontrack", "asset", "assets", "tag", "tags", "device", "devices", "qr", "scan", "redirect", "en", "de"]);
+        const segments = url.pathname.split("/").filter(Boolean).reverse();
+        for (const segment of segments) {
+          let decoded = segment;
+          try { decoded = decodeURIComponent(segment); } catch { decoded = segment; }
+          if (!ignoredSegments.has(decoded.toLocaleLowerCase("en")) && decoded.trim()) return decoded.trim();
+        }
+        return "";
+      }
       function findMatches(query) {
         const q = normalize(query);
         if (!q) return [];
+        const searchedTagId = normalize(extractHiltiTagId(query));
         return devices.filter((device) => {
           const serial = normalize(device.serial);
-          return serial === q || serial.includes(q) || (q.length >= 3 && serial.endsWith(q));
+          const tagId = normalize(device.tagId || extractHiltiTagId(device.serial));
+          return serial === q || (searchedTagId && tagId === searchedTagId) ||
+            (q.length >= 4 && serial.includes(q)) || tagId === q;
         });
       }
       function renderSearch(query) {
@@ -358,6 +386,7 @@
               <span class="device-name">${category.icon} ${escapeHtml(device.type)}</span>
               <p><strong>Kategorie:</strong> ${escapeHtml(category.label)}</p>
               <p><strong>Seriennummer / Code:</strong> ${escapeHtml(device.serial)}</p>
+              ${(device.tagId || extractHiltiTagId(device.serial)) ? `<p><strong>Hilti-Tag-ID:</strong> ${escapeHtml(device.tagId || extractHiltiTagId(device.serial))}</p>` : ""}
               ${device.note ? `<p><strong>Notiz / Übergabe:</strong> ${escapeHtml(device.note)}</p>` : ""}
               ${device.owner ? `<p><strong>Eigentümer / Monteur:</strong> ${escapeHtml(device.owner)}</p>` : ""}
               ${device.photo ? `<img class="result-photo" src="${escapeHtml(device.photo)}" alt="Foto: ${escapeHtml(device.type)}">` : ""}
@@ -368,6 +397,7 @@
           result.innerHTML = `<article class="status-card unknown">
             <h3>⚠️ UNBEKANNTER CODE – Nicht in meiner Liste!</h3>
             <p><strong>Gescannter Code:</strong> ${escapeHtml(query.trim())}</p>
+            ${extractHiltiTagId(query) ? `<p><strong>Hilti-Tag-ID:</strong> ${escapeHtml(extractHiltiTagId(query))}</p>` : ""}
             <button class="primary" type="button" id="add-unknown">+ Jetzt meiner Liste hinzufügen</button>
           </article>`;
           $("#add-unknown").addEventListener("click", () => openForm({ serial: query.trim() }));
@@ -375,7 +405,11 @@
       }
       async function getOwnName() {
         const saved = await readSetting("ownName");
-        ownName = saved?.value || ownName;
+        if (saved?.value) {
+          ownName = saved.value;
+        } else {
+          await writeSetting("ownName", ownName);
+        }
         return ownName;
       }
       async function openForm(device = {}) {
@@ -384,7 +418,7 @@
         $("#edit-id").value = device.id || "";
         $("#device-serial").value = device.serial || "";
         $("#device-type").value = device.type || "";
-        $("#device-note").value = device.note || "";
+        $("#device-note").value = device.note || (isEdit ? "" : `Flottentausch ${formatDate(new Date())}`);
         $("#device-owner").value = device.owner || await getOwnName();
         $("#remember-owner").checked = false;
         currentPhoto = device.photo || "";
@@ -439,7 +473,7 @@
         const id = $("#edit-id").value || (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
         const previous = devices.find((device) => device.id === id);
         const device = {
-          id, serial, category: selectedCategory, type, owner,
+          id, serial, tagId: extractHiltiTagId(serial), category: selectedCategory, type, owner,
           note: $("#device-note").value.trim(), photo: currentPhoto,
           updatedAt: new Date().toISOString(), createdAt: previous?.createdAt || new Date().toISOString()
         };
@@ -594,6 +628,7 @@
           const device = {
             ...raw,
             id: duplicate?.id || raw.id || (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`),
+            tagId: raw.tagId || extractHiltiTagId(raw.serial),
             updatedAt: raw.updatedAt || new Date().toISOString(),
             createdAt: raw.createdAt || new Date().toISOString()
           };
