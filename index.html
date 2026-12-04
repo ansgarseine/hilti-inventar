@@ -32,16 +32,18 @@
     button, input, select, textarea { font: inherit; }
     button { cursor: pointer; }
     .topbar { background: var(--ink); color: white; border-bottom: 5px solid var(--red); }
-    .topbar-inner { max-width: 1040px; margin: auto; padding: 18px 20px; display: flex; align-items: center; gap: 14px; }
-    .brand-mark { width: 48px; height: 48px; object-fit: contain; flex: 0 0 auto; }
-    .topbar h1 { font-size: clamp(1.05rem, 3.8vw, 1.5rem); line-height: 1.2; margin: 0; }
-    .topbar p { margin: 5px 0 0; color: #d6dade; font-size: .88rem; }
-    .header-assignment { display: grid; gap: 5px; width: min(100%, 260px); margin-left: auto; }
-    .header-assignment input { color: var(--ink); }
-    .header-assignment label { font-size: .82rem; font-weight: 700; }
-    .header-assignment input { min-height: 42px; }
+    .topbar-inner { max-width: 920px; margin: auto; padding: 10px 20px; }
+    .header-assignment { display: grid; grid-template-columns: 1fr minmax(190px, 260px); align-items: center; gap: 16px; }
+    .header-owner { display: grid; gap: 2px; }
+    .header-owner span, .header-assignment label { color: #d6dade; font-size: .82rem; font-weight: 700; }
+    .header-owner strong { font-size: 1.1rem; }
+    .vehicle-field { display: grid; gap: 4px; }
+    .header-assignment input { color: var(--ink); min-height: 40px; }
     main { width: min(100% - 24px, 920px); margin: 20px auto 50px; }
     .offline-note { padding: 10px 13px; border-radius: 9px; background: #e3eef9; color: #163d62; font-size: .88rem; margin-bottom: 14px; }
+    .view-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
+    .view-tab { min-height: 48px; border: 1px solid var(--line); border-radius: 9px; background: white; color: var(--ink); font-weight: 750; }
+    .view-tab[aria-selected="true"] { border-color: var(--ink); background: var(--ink); color: white; }
     .panel { background: var(--paper); border: 1px solid var(--line); border-radius: 13px; padding: clamp(16px, 4vw, 24px); margin-bottom: 16px; box-shadow: 0 2px 8px #1e242b0d; }
     h2 { font-size: 1.2rem; margin: 0 0 15px; }
     .scan-button, .primary, .secondary, .danger, .install-button {
@@ -87,9 +89,12 @@
     .device-photo { width: 64px; height: 64px; grid-column: 1 / 2; grid-row: 2; }
     .device-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: end; }
     .device-actions button { min-height: 40px; padding: 8px 10px; }
-    #delete-all { width: 100%; margin-top: 14px; }
     .backup-buttons { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 13px; }
     .backup-buttons button { flex: 1 1 185px; }
+    .inventory-link { width: 100%; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 17px; border: 2px solid var(--ink); border-radius: 12px; background: white; color: var(--ink); font-size: 1rem; font-weight: 750; text-align: left; }
+    .inventory-link:hover { background: var(--soft); }
+    .inventory-link-count { white-space: nowrap; }
+    #delete-all { width: 100%; margin: 0 0 14px; }
     .empty { color: var(--muted); padding: 18px 8px; text-align: center; }
     .toast { position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 20; max-width: calc(100vw - 24px); background: var(--ink); color: white; border-radius: 10px; padding: 12px 16px; box-shadow: 0 4px 20px #0004; }
     dialog { width: min(600px, calc(100% - 20px)); max-height: min(92dvh, 900px); overflow: auto; border: 0; border-radius: 14px; padding: 0; box-shadow: 0 12px 50px #0006; }
@@ -113,14 +118,16 @@
     .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
     @media (max-width: 520px) {
       main { width: min(100% - 16px, 920px); margin-top: 10px; }
-      .topbar-inner { padding: 13px 14px; flex-wrap: wrap; }
-      .header-assignment { width: calc(100% - 62px); margin-left: 62px; }
+      .topbar-inner { padding: 9px 14px; }
+      .header-assignment { grid-template-columns: 1fr minmax(145px, 42%); gap: 9px; }
       .device { grid-template-columns: auto 1fr; }
       .device-actions { grid-column: 1 / -1; justify-content: start; }
+      .inventory-link { align-items: flex-start; flex-direction: column; }
     }
     @media print {
       body { background: white; }
-      .topbar, #scanner-panel, #backup-panel, .filters, .device-actions, #list-search, .section-heading .count, .offline-note { display: none !important; }
+      .topbar, .view-tabs, #scan-view, #backup-panel, #delete-all, .filters, .device-actions, #list-search, .section-heading .count, .offline-note { display: none !important; }
+      #fleet-view[hidden] { display: block !important; }
       main { width: 100%; margin: 0; }
       .panel { border: 0; box-shadow: none; padding: 0; }
       .device-list { grid-template-columns: 1fr 1fr; }
@@ -130,64 +137,77 @@
 <body>
   <header class="topbar">
     <div class="topbar-inner">
-      <img class="brand-mark" src="./icon-192.png" alt="">
-      <div>
-        <h1>Meine Hilti-Flotte – Scanner &amp; Inventar</h1>
-        <p>Werkzeug erfassen. Bestand im Blick behalten. Auch offline.</p>
-      </div>
+      <h1 class="visually-hidden">Meine Hilti-Flotte – Scanner &amp; Inventar</h1>
       <div class="header-assignment">
-        <div id="header-owner">Eigentümer / Monteur: Ansgar</div>
-        <label for="vehicle-registration">Fahrzeug / Kennzeichen</label>
-        <input id="vehicle-registration" type="text" maxlength="40" autocomplete="off" placeholder="z. B. MA - AB 1234">
+        <div class="header-owner">
+          <span>Eigentümer / Monteur</span>
+          <strong id="header-owner">Ansgar</strong>
+        </div>
+        <div class="vehicle-field">
+          <label for="vehicle-registration">Kfz-Kennzeichen</label>
+          <input id="vehicle-registration" type="text" maxlength="40" autocomplete="off" placeholder="z. B. MA - AB 1234">
+        </div>
       </div>
     </div>
   </header>
   <main>
-    <div class="offline-note" id="offline-note">Dein Bestand bleibt auf diesem Gerät gespeichert. Kamera und installierte Bibliotheken funktionieren offline, sobald die App einmal geladen wurde.</div>
-    <section class="panel" id="scanner-panel" aria-labelledby="scan-title">
-      <h2 id="scan-title">Gerät erkennen</h2>
-      <button class="scan-button" id="start-scan" type="button">📷 Code mit Kamera scannen</button>
-      <div id="reader" aria-label="Kamerabild für den Codescanner"></div>
-      <div class="scanner-tools" id="scanner-tools" hidden>
-        <button class="secondary" id="torch-toggle" type="button">🔦 Taschenlampe einschalten</button>
-        <button class="secondary" id="stop-scan" type="button">Scanner schließen</button>
-      </div>
-      <label class="search-label" for="quick-search">Seriennummer oder Hilti ON!Track-Code suchen</label>
-      <input id="quick-search" type="search" autocomplete="off" placeholder="Seriennummer, ON!Track-Code oder letzte 4 Stellen eingeben">
-      <div class="hint">Durchsucht beide Nummern – auch die letzten vier Stellen einer Seriennummer.</div>
-      <div id="scan-result" aria-live="polite"></div>
-    </section>
+    <nav class="view-tabs" role="tablist" aria-label="Hauptansichten">
+      <button class="view-tab" id="scan-tab" type="button" role="tab" aria-selected="true" aria-controls="scan-view">🔍 Scannen &amp; Prüfen</button>
+      <button class="view-tab" id="fleet-tab" type="button" role="tab" aria-selected="false" aria-controls="fleet-view" tabindex="-1">📋 Meine Flotte</button>
+    </nav>
+    <div id="scan-view" role="tabpanel" aria-labelledby="scan-tab">
+      <section class="panel" id="scanner-panel" aria-labelledby="scan-title">
+        <h2 id="scan-title">🔍 Scannen &amp; Prüfen</h2>
+        <button class="scan-button" id="start-scan" type="button">📷 Code mit Kamera scannen</button>
+        <div id="reader" aria-label="Kamerabild für den Codescanner"></div>
+        <div class="scanner-tools" id="scanner-tools" hidden>
+          <button class="secondary" id="torch-toggle" type="button">🔦 Taschenlampe einschalten</button>
+          <button class="secondary" id="stop-scan" type="button">Scanner schließen</button>
+        </div>
+        <label class="search-label" for="quick-search">Seriennummer oder Hilti ON!Track-Code suchen</label>
+        <input id="quick-search" type="search" autocomplete="off" placeholder="Seriennummer, ON!Track-Code oder letzte 4 Stellen eingeben">
+        <div class="hint">Durchsucht beide Nummern – auch die letzten vier Stellen einer Seriennummer.</div>
+        <div id="scan-result" aria-live="polite"></div>
+      </section>
+      <button class="inventory-link" id="open-inventory" type="button">
+        <span>📋 Meine Geräte ansehen</span>
+        <span class="inventory-link-count" id="inventory-link-count">(0 erfasst) →</span>
+      </button>
+    </div>
 
-    <section class="panel" aria-labelledby="inventory-title">
-      <div class="section-heading">
-        <h2 id="inventory-title">Mein Bestand</h2>
-        <span class="count" id="device-count">0 Geräte</span>
-      </div>
-      <label class="visually-hidden" for="list-search">Bestand durchsuchen</label>
-      <input id="list-search" type="search" placeholder="Bestand durchsuchen …">
-      <div class="filters" role="group" aria-label="Bestand nach Kategorie filtern">
-        <button class="filter-chip" data-filter="all" aria-pressed="true">Alle</button>
-        <button class="filter-chip" data-filter="maschine" aria-pressed="false">🛠️ Maschine</button>
-        <button class="filter-chip" data-filter="akku" aria-pressed="false">🔋 Akku</button>
-        <button class="filter-chip" data-filter="ladegeraet" aria-pressed="false">⚡ Ladegerät</button>
-        <button class="filter-chip" data-filter="koffer" aria-pressed="false">🧰 Koffer</button>
-        <button class="filter-chip" data-filter="zubehoer" aria-pressed="false">🔧 Zubehör</button>
-      </div>
-      <div class="device-list" id="device-list"></div>
+    <div id="fleet-view" role="tabpanel" aria-labelledby="fleet-tab" hidden>
+      <div class="offline-note" id="offline-note">Dein Bestand bleibt auf diesem Gerät gespeichert. Kamera und installierte Bibliotheken funktionieren offline, sobald die App einmal geladen wurde.</div>
+      <section class="panel" aria-labelledby="inventory-title">
+        <div class="section-heading">
+          <h2 id="inventory-title">📋 Meine Flotte</h2>
+          <span class="count" id="device-count">0 Geräte</span>
+        </div>
+        <label class="visually-hidden" for="list-search">Bestand durchsuchen</label>
+        <input id="list-search" type="search" placeholder="Bestand durchsuchen …">
+        <div class="filters" role="group" aria-label="Bestand nach Kategorie filtern">
+          <button class="filter-chip" data-filter="all" aria-pressed="true">Alle</button>
+          <button class="filter-chip" data-filter="maschine" aria-pressed="false">🛠️ Maschine</button>
+          <button class="filter-chip" data-filter="akku" aria-pressed="false">🔋 Akku</button>
+          <button class="filter-chip" data-filter="ladegeraet" aria-pressed="false">⚡ Ladegerät</button>
+          <button class="filter-chip" data-filter="koffer" aria-pressed="false">🧰 Koffer</button>
+          <button class="filter-chip" data-filter="zubehoer" aria-pressed="false">🔧 Zubehör</button>
+        </div>
+        <div class="device-list" id="device-list"></div>
+      </section>
+
+      <section class="panel" id="backup-panel" aria-labelledby="backup-title">
+        <h2 id="backup-title">Sicherung &amp; Inventarliste</h2>
+        <div class="subtle">Exportiere ein JSON-Backup für den Handywechsel oder erstelle eine druckfertige PDF-Inventarliste.</div>
+        <div class="backup-buttons">
+          <button class="secondary" id="export-json" type="button">⬇ JSON-Backup exportieren</button>
+          <button class="secondary" id="import-json" type="button">⬆ JSON-Backup importieren</button>
+          <button class="secondary" id="export-pdf" type="button">▤ PDF-Inventarliste erstellen</button>
+          <button class="install-button" id="install-app" type="button" hidden>App installieren</button>
+        </div>
+        <input class="visually-hidden" id="backup-file" type="file" accept="application/json,.json">
+      </section>
       <button class="danger" id="delete-all" type="button">🗑️ Alle Geräte löschen (Neu starten)</button>
-    </section>
-
-    <section class="panel" id="backup-panel" aria-labelledby="backup-title">
-      <h2 id="backup-title">Sicherung &amp; Inventarliste</h2>
-      <div class="subtle">Exportiere ein JSON-Backup für den Handywechsel oder erstelle eine druckfertige PDF-Inventarliste.</div>
-      <div class="backup-buttons">
-        <button class="secondary" id="export-json" type="button">⬇ JSON-Backup exportieren</button>
-        <button class="secondary" id="import-json" type="button">⬆ JSON-Backup importieren</button>
-        <button class="secondary" id="export-pdf" type="button">▤ PDF-Inventarliste erstellen</button>
-        <button class="install-button" id="install-app" type="button" hidden>App installieren</button>
-      </div>
-      <input class="visually-hidden" id="backup-file" type="file" accept="application/json,.json">
-    </section>
+    </div>
   </main>
   <dialog id="device-dialog">
     <form class="dialog-inner" id="device-form">
@@ -197,12 +217,11 @@
       </div>
       <input type="hidden" id="edit-id">
       <div class="field">
-        <label for="device-ontrack-code">Hilti ON!Track-Code</label>
+        <label for="device-ontrack-code">1. Hilti ON!Track-Code</label>
         <input id="device-ontrack-code" type="text" maxlength="500" autocomplete="off" placeholder="Gescannten ON!Track-Code hier erfassen">
-        <button class="secondary" id="move-code-to-serial" type="button" style="margin-top:8px">↔ In Seriennummer verschieben</button>
       </div>
       <div class="field">
-        <label for="device-serial-number">Seriennummer</label>
+        <label for="device-serial-number">2. Seriennummer vom Typenschild</label>
         <input id="device-serial-number" type="text" maxlength="160" autocomplete="off" placeholder="Seriennummer vom Typenschild">
       </div>
       <div class="field">
@@ -388,6 +407,7 @@
           return matchesCategory && (!query || haystack.includes(query));
         });
         $("#device-count").textContent = `${devices.length} ${devices.length === 1 ? "Gerät" : "Geräte"}`;
+        $("#inventory-link-count").textContent = `(${devices.length} erfasst) →`;
         const list = $("#device-list");
         if (!visible.length) {
           list.innerHTML = `<div class="empty">${devices.length ? "Keine passenden Geräte gefunden." : "Noch keine Geräte gespeichert. Scanne einen Code oder füge dein erstes Gerät hinzu."}</div>`;
@@ -501,7 +521,7 @@
         } else {
           await writeSetting("ownName", ownName);
         }
-        $("#header-owner").textContent = `Eigentümer / Monteur: ${ownName}`;
+        $("#header-owner").textContent = ownName;
         return ownName;
       }
       async function openForm(device = {}) {
@@ -528,17 +548,6 @@
         $("#type-suggestions").innerHTML = (suggestions[selectedCategory] || []).map((name) =>
           `<button class="suggestion" type="button" data-suggestion="${escapeHtml(name)}">${escapeHtml(name)}</button>`
         ).join("");
-      }
-      function moveOnTrackCodeToSerial() {
-        const code = $("#device-ontrack-code").value.trim();
-        if (!code) {
-          notify("Es ist kein ON!Track-Code zum Verschieben eingetragen.");
-          return;
-        }
-        const serial = $("#device-serial-number").value.trim();
-        $("#device-serial-number").value = code;
-        $("#device-ontrack-code").value = serial;
-        $("#device-serial-number").focus();
       }
       function renderPhoto() {
         const preview = $("#photo-preview");
@@ -595,7 +604,7 @@
         if ($("#remember-owner").checked && owner) {
           ownName = owner;
           await writeSetting("ownName", owner);
-          $("#header-owner").textContent = `Eigentümer / Monteur: ${ownName}`;
+          $("#header-owner").textContent = ownName;
         }
         $("#device-dialog").close();
         await refreshDevices();
@@ -811,16 +820,21 @@
 
         function drawColumnHeader(y) {
           const labels = ["Typ", "Kategorie", "Seriennummer", "ON!Track-Code", "Notiz / Datum"];
+          const tableWidth = columnWidths.reduce((total, width) => total + width, 0);
           let x = margin;
           pdf.setFont("helvetica", "bold");
           pdf.setFontSize(7.5);
-          pdf.setDrawColor(30, 36, 43);
           pdf.setFillColor(30, 36, 43);
+          pdf.setDrawColor(30, 36, 43);
+          pdf.rect(margin, y, tableWidth, 10, "F");
           pdf.setTextColor(255, 255, 255);
           labels.forEach((label, index) => {
-            pdf.rect(x, y, columnWidths[index], 10, "F");
-            pdf.text(pdf.splitTextToSize(label, columnWidths[index] - 4), x + 2, y + 6.5);
+            pdf.text(label, x + 2, y + 6.5);
             x += columnWidths[index];
+            if (index < labels.length - 1) {
+              pdf.setDrawColor(255, 255, 255);
+              pdf.line(x, y, x, y + 10);
+            }
           });
           pdf.setTextColor(30, 36, 43);
           pdf.setDrawColor(169, 178, 186);
@@ -869,6 +883,25 @@
         pdf.save(`hilti-inventar-${new Date().toISOString().slice(0, 10)}.pdf`);
       }
 
+      function showView(view) {
+        const showFleet = view === "fleet";
+        $("#scan-view").hidden = showFleet;
+        $("#fleet-view").hidden = !showFleet;
+        $("#scan-tab").setAttribute("aria-selected", String(!showFleet));
+        $("#scan-tab").tabIndex = showFleet ? -1 : 0;
+        $("#fleet-tab").setAttribute("aria-selected", String(showFleet));
+        $("#fleet-tab").tabIndex = showFleet ? 0 : -1;
+        if (showFleet && (scannerMode || nativeStream)) {
+          stopScanner().catch((error) => notify(`Scanner konnte nicht geschlossen werden: ${error.message}`));
+        }
+      }
+
+      $("#scan-tab").addEventListener("click", () => showView("scan"));
+      $("#fleet-tab").addEventListener("click", () => showView("fleet"));
+      $("#open-inventory").addEventListener("click", () => {
+        showView("fleet");
+        $("#fleet-tab").focus();
+      });
       $("#start-scan").addEventListener("click", beginScanner);
       $("#stop-scan").addEventListener("click", stopScanner);
       $("#torch-toggle").addEventListener("click", toggleTorch);
@@ -893,7 +926,6 @@
         const suggestion = event.target.closest("[data-suggestion]");
         if (suggestion) $("#device-type").value = suggestion.dataset.suggestion;
       });
-      $("#move-code-to-serial").addEventListener("click", moveOnTrackCodeToSerial);
       $("#delete-all").addEventListener("click", async () => {
         if (!devices.length || !window.confirm("Möchtest du wirklich alle gespeicherten Geräte unwiderruflich löschen?")) return;
         try {
