@@ -27,7 +27,8 @@
     }
     * { box-sizing: border-box; }
     [hidden] { display: none !important; }
-    body { margin: 0; background: #edf0f2; color: var(--ink); }
+    html { min-height: 100%; }
+    body { min-height: 100vh; min-height: 100dvh; margin: 0; background: #edf0f2; color: var(--ink); }
     button, input, select, textarea { font: inherit; }
     button { cursor: pointer; }
     .topbar { background: var(--ink); color: white; border-bottom: 5px solid var(--red); }
@@ -35,6 +36,10 @@
     .brand-mark { width: 48px; height: 48px; object-fit: contain; flex: 0 0 auto; }
     .topbar h1 { font-size: clamp(1.05rem, 3.8vw, 1.5rem); line-height: 1.2; margin: 0; }
     .topbar p { margin: 5px 0 0; color: #d6dade; font-size: .88rem; }
+    .header-assignment { display: grid; gap: 5px; width: min(100%, 260px); margin-left: auto; }
+    .header-assignment input { color: var(--ink); }
+    .header-assignment label { font-size: .82rem; font-weight: 700; }
+    .header-assignment input { min-height: 42px; }
     main { width: min(100% - 24px, 920px); margin: 20px auto 50px; }
     .offline-note { padding: 10px 13px; border-radius: 9px; background: #e3eef9; color: #163d62; font-size: .88rem; margin-bottom: 14px; }
     .panel { background: var(--paper); border: 1px solid var(--line); border-radius: 13px; padding: clamp(16px, 4vw, 24px); margin-bottom: 16px; box-shadow: 0 2px 8px #1e242b0d; }
@@ -107,7 +112,8 @@
     .visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
     @media (max-width: 520px) {
       main { width: min(100% - 16px, 920px); margin-top: 10px; }
-      .topbar-inner { padding: 13px 14px; }
+      .topbar-inner { padding: 13px 14px; flex-wrap: wrap; }
+      .header-assignment { width: calc(100% - 62px); margin-left: 62px; }
       .device { grid-template-columns: auto 1fr; }
       .device-actions { grid-column: 1 / -1; justify-content: start; }
     }
@@ -127,6 +133,11 @@
       <div>
         <h1>Meine Hilti-Flotte – Scanner &amp; Inventar</h1>
         <p>Werkzeug erfassen. Bestand im Blick behalten. Auch offline.</p>
+      </div>
+      <div class="header-assignment">
+        <div id="header-owner">Eigentümer / Monteur: Ansgar</div>
+        <label for="vehicle-registration">Fahrzeug / Kennzeichen</label>
+        <input id="vehicle-registration" type="text" maxlength="40" autocomplete="off" placeholder="z. B. MA - AB 1234">
       </div>
     </div>
   </header>
@@ -229,6 +240,7 @@
       "use strict";
       const DB_NAME = "hilti-inventar";
       const DB_VERSION = 1;
+      const VEHICLE_STORAGE_KEY = "hilti-inventar-fahrzeug-kennzeichen";
       const categories = {
         maschine: { label: "Maschine", icon: "🛠️" },
         akku: { label: "Akku", icon: "🔋" },
@@ -262,6 +274,7 @@
       let scannerMode = "";
       let torchOn = false;
       let ownName = "Ansgar";
+      let vehicleRegistration = "";
       let deferredInstall = null;
       let toastTimer;
 
@@ -303,6 +316,33 @@
       }
       function safeCategory(device) {
         return categories[device.category] || categories.maschine;
+      }
+      function isOnTrackDevice(device) {
+        const code = String(device.serial || "").trim();
+        const identity = `${code} ${String(device.tagId || "")}`;
+        return Boolean(device.tagId) ||
+          /on\s*!?\s*track|hilti\.com/i.test(identity) ||
+          /^(?:ONTRACK|ONT|OT|TAG)[-_:#]?[A-Z0-9]{4,}$/i.test(code) ||
+          /^[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}$/i.test(code);
+      }
+      function loadVehicleRegistration() {
+        try {
+          vehicleRegistration = localStorage.getItem(VEHICLE_STORAGE_KEY) || "";
+          $("#vehicle-registration").value = vehicleRegistration;
+        } catch (error) {
+          console.error("Vehicle registration could not be loaded", error);
+          notify("Das Fahrzeugkennzeichen konnte nicht aus dem lokalen Speicher geladen werden.");
+        }
+      }
+      function saveVehicleRegistration() {
+        const value = $("#vehicle-registration").value.trim();
+        try {
+          localStorage.setItem(VEHICLE_STORAGE_KEY, value);
+          vehicleRegistration = value;
+        } catch (error) {
+          console.error("Vehicle registration could not be saved", error);
+          notify("Das Fahrzeugkennzeichen konnte nicht im lokalen Speicher gesichert werden.");
+        }
       }
       async function refreshDevices() {
         devices = await getAllDevices();
@@ -419,6 +459,7 @@
         } else {
           await writeSetting("ownName", ownName);
         }
+        $("#header-owner").textContent = `Eigentümer / Monteur: ${ownName}`;
         return ownName;
       }
       async function openForm(device = {}) {
@@ -427,8 +468,8 @@
         $("#edit-id").value = device.id || "";
         $("#device-serial").value = device.serial || "";
         $("#device-type").value = device.type || "";
-        $("#device-note").value = device.note || (isEdit ? "" : `Flottentausch ${formatDate(new Date())}`);
-        $("#device-owner").value = device.owner || await getOwnName();
+        $("#device-note").value = isEdit ? device.note || "" : `Flottentausch ${formatDate(new Date())}`;
+        $("#device-owner").value = isEdit ? device.owner || "" : await getOwnName();
         $("#remember-owner").checked = false;
         currentPhoto = device.photo || "";
         $("#device-photo-input").value = "";
@@ -479,17 +520,26 @@
           return;
         }
         const owner = $("#device-owner").value.trim();
-        const id = $("#edit-id").value || (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
-        const previous = devices.find((device) => device.id === id);
+        const editId = $("#edit-id").value;
+        const previous = editId ? await getDevice(editId) : undefined;
+        if (editId && !previous) {
+          await refreshDevices();
+          notify("Das Gerät wurde nicht gefunden. Bitte erneut aus der Liste öffnen.");
+          return;
+        }
+        const id = previous?.id || (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`);
+        const now = new Date().toISOString();
         const device = {
+          ...previous,
           id, serial, tagId: extractHiltiTagId(serial), category: selectedCategory, type, owner,
           note: $("#device-note").value.trim(), photo: currentPhoto,
-          updatedAt: new Date().toISOString(), createdAt: previous?.createdAt || new Date().toISOString()
+          updatedAt: now, createdAt: previous?.createdAt || now
         };
         await putDevice(device);
         if ($("#remember-owner").checked && owner) {
           ownName = owner;
           await writeSetting("ownName", owner);
+          $("#header-owner").textContent = `Eigentümer / Monteur: ${ownName}`;
         }
         $("#device-dialog").close();
         await refreshDevices();
@@ -666,29 +716,92 @@
           return;
         }
         const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
+        const margin = 14;
+        const columnWidths = [40, 30, 56, 56];
+        const serialDevices = devices.filter((device) => !isOnTrackDevice(device));
+        const onTrackDevices = devices.filter(isOnTrackDevice);
         pdf.setFont("helvetica", "bold");
         pdf.setFontSize(18);
-        pdf.text("Meine Hilti-Flotte – Inventarliste", 15, 18);
+        pdf.text("Meine Hilti-Flotte – Inventarliste", margin, 17);
         pdf.setFont("helvetica", "normal");
         pdf.setFontSize(10);
-        pdf.text(`Erstellt am ${new Date().toLocaleDateString("de-DE")} · ${devices.length} Geräte`, 15, 25);
-        let y = 35;
-        for (const [index, device] of devices.entries()) {
-          const category = safeCategory(device);
-          const lines = [
-            `${index + 1}. ${device.type} (${category.label})`,
-            `Code / Seriennummer: ${device.serial}`,
-            `Eigentümer / Monteur: ${device.owner || "Nicht zugeordnet"}`,
-            ...(device.note ? [`Notiz / Übergabe: ${device.note}`] : [])
-          ];
-          const wrapped = lines.flatMap((line) => pdf.splitTextToSize(line, 178));
-          const blockHeight = wrapped.length * 5 + 5;
-          if (y + blockHeight > 280) { pdf.addPage(); y = 18; }
+        pdf.text(`Eigentümer / Monteur: ${ownName || "Nicht angegeben"}`, margin, 25);
+        pdf.text(`Fahrzeug / Kennzeichen: ${vehicleRegistration || "Nicht angegeben"}`, margin, 32);
+        pdf.text(`Erstellt am ${new Date().toLocaleDateString("de-DE")} · ${devices.length} Geräte`, margin, 39);
+
+        function drawColumnHeader(y, codeLabel) {
+          const labels = ["Typ", "Kategorie", codeLabel, "Notiz / Datum"];
+          let x = margin;
           pdf.setFont("helvetica", "bold");
-          pdf.text(wrapped[0], 15, y);
+          pdf.setFontSize(8);
+          pdf.setDrawColor(169, 178, 186);
+          pdf.setFillColor(232, 236, 239);
+          labels.forEach((label, index) => {
+            pdf.rect(x, y, columnWidths[index], 9, "FD");
+            pdf.text(label, x + 2, y + 5.8);
+            x += columnWidths[index];
+          });
+          return y + 9;
+        }
+
+        function drawSection(title, entries, codeLabel, y) {
+          pdf.setFont("helvetica", "bold");
+          pdf.setFontSize(15);
+          pdf.text(`${title} (${entries.length})`, margin, y);
+          y += 7;
+          if (!entries.length) {
+            pdf.setFont("helvetica", "normal");
+            pdf.setFontSize(10);
+            pdf.text("Keine Geräte in dieser Gruppe.", margin, y + 2);
+            return y + 10;
+          }
+
+          y = drawColumnHeader(y, codeLabel);
+          for (const device of entries) {
+            const code = codeLabel === "ON!Track-Code / ID"
+              ? device.tagId || extractHiltiTagId(device.serial) || device.serial || ""
+              : device.serial || "";
+            const values = [device.type || "Gerät", safeCategory(device).label, code, device.note || ""];
+            const wrapped = values.map((value, index) => pdf.splitTextToSize(String(value), columnWidths[index] - 4));
+            const rowHeight = Math.max(9, ...wrapped.map((lines) => lines.length * 4 + 4));
+            if (y + rowHeight > 281) {
+              pdf.addPage();
+              pdf.setFont("helvetica", "normal");
+              pdf.setFontSize(9);
+              pdf.text("Meine Hilti-Flotte – Inventarliste (Fortsetzung)", margin, 12);
+              y = drawColumnHeader(16, codeLabel);
+            }
+
+            let x = margin;
+            pdf.setFont("helvetica", "normal");
+            pdf.setFontSize(8);
+            pdf.setDrawColor(210, 215, 220);
+            values.forEach((value, index) => {
+              pdf.rect(x, y, columnWidths[index], rowHeight);
+              pdf.text(wrapped[index], x + 2, y + 4.5);
+              x += columnWidths[index];
+            });
+            y += rowHeight;
+          }
+          return y + 8;
+        }
+
+        let y = drawSection("1. Geräte nach Seriennummer", serialDevices, "Seriennummer", 50);
+        if (serialDevices.length && onTrackDevices.length) {
+          pdf.addPage();
+          y = 20;
+        } else if (y > 250) {
+          pdf.addPage();
+          y = 20;
+        }
+        drawSection("2. Geräte nach Hilti ON!Track-Code", onTrackDevices, "ON!Track-Code / ID", y);
+
+        const pageCount = pdf.getNumberOfPages();
+        for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
+          pdf.setPage(pageNumber);
           pdf.setFont("helvetica", "normal");
-          if (wrapped.length > 1) pdf.text(wrapped.slice(1), 15, y + 5);
-          y += blockHeight;
+          pdf.setFontSize(8);
+          pdf.text(`Seite ${pageNumber} von ${pageCount}`, 196, 289, { align: "right" });
         }
         pdf.save(`hilti-inventar-${new Date().toISOString().slice(0, 10)}.pdf`);
       }
@@ -732,6 +845,7 @@
         }
       });
       $("#device-form").addEventListener("submit", (event) => saveForm(event).catch((error) => notify(`Speichern fehlgeschlagen: ${error.message}`)));
+      $("#vehicle-registration").addEventListener("input", saveVehicleRegistration);
       $("#close-dialog").addEventListener("click", () => $("#device-dialog").close());
       $("#cancel-form").addEventListener("click", () => $("#device-dialog").close());
       $("#device-photo-input").addEventListener("change", async (event) => {
@@ -770,6 +884,7 @@
 
       refreshDevices().catch((error) => notify(`Bestand konnte nicht geladen werden: ${error.message}`));
       getOwnName().catch((error) => notify(`Standardname konnte nicht geladen werden: ${error.message}`));
+      loadVehicleRegistration();
       if ("serviceWorker" in navigator && location.protocol !== "file:") {
         navigator.serviceWorker.register("./sw.js").catch((error) => {
           console.error("Service Worker registration failed", error);
