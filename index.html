@@ -87,6 +87,7 @@
     .device-photo { width: 64px; height: 64px; grid-column: 1 / 2; grid-row: 2; }
     .device-actions { display: flex; gap: 6px; flex-wrap: wrap; justify-content: end; }
     .device-actions button { min-height: 40px; padding: 8px 10px; }
+    #delete-all { width: 100%; margin-top: 14px; }
     .backup-buttons { display: flex; gap: 9px; flex-wrap: wrap; margin-top: 13px; }
     .backup-buttons button { flex: 1 1 185px; }
     .empty { color: var(--muted); padding: 18px 8px; text-align: center; }
@@ -151,9 +152,9 @@
         <button class="secondary" id="torch-toggle" type="button">🔦 Taschenlampe einschalten</button>
         <button class="secondary" id="stop-scan" type="button">Scanner schließen</button>
       </div>
-      <label class="search-label" for="quick-search">Seriennummer oder Code manuell suchen</label>
-      <input id="quick-search" type="search" autocomplete="off" placeholder="Code scannen oder letzte 4 Ziffern eingeben">
-      <div class="hint">Auch die letzten vier Stellen einer Seriennummer finden passende Geräte.</div>
+      <label class="search-label" for="quick-search">Seriennummer oder Hilti ON!Track-Code suchen</label>
+      <input id="quick-search" type="search" autocomplete="off" placeholder="Seriennummer, ON!Track-Code oder letzte 4 Stellen eingeben">
+      <div class="hint">Durchsucht beide Nummern – auch die letzten vier Stellen einer Seriennummer.</div>
       <div id="scan-result" aria-live="polite"></div>
     </section>
 
@@ -166,12 +167,14 @@
       <input id="list-search" type="search" placeholder="Bestand durchsuchen …">
       <div class="filters" role="group" aria-label="Bestand nach Kategorie filtern">
         <button class="filter-chip" data-filter="all" aria-pressed="true">Alle</button>
-        <button class="filter-chip" data-filter="maschine" aria-pressed="false">🛠️ Maschinen</button>
-        <button class="filter-chip" data-filter="akku" aria-pressed="false">🔋 Akkus</button>
-        <button class="filter-chip" data-filter="ladegeraet" aria-pressed="false">⚡ Ladegeräte</button>
-        <button class="filter-chip" data-filter="zubehoer" aria-pressed="false">🧰 Koffer / Zubehör</button>
+        <button class="filter-chip" data-filter="maschine" aria-pressed="false">🛠️ Maschine</button>
+        <button class="filter-chip" data-filter="akku" aria-pressed="false">🔋 Akku</button>
+        <button class="filter-chip" data-filter="ladegeraet" aria-pressed="false">⚡ Ladegerät</button>
+        <button class="filter-chip" data-filter="koffer" aria-pressed="false">🧰 Koffer</button>
+        <button class="filter-chip" data-filter="zubehoer" aria-pressed="false">🔧 Zubehör</button>
       </div>
       <div class="device-list" id="device-list"></div>
+      <button class="danger" id="delete-all" type="button">🗑️ Alle Geräte löschen (Neu starten)</button>
     </section>
 
     <section class="panel" id="backup-panel" aria-labelledby="backup-title">
@@ -194,8 +197,13 @@
       </div>
       <input type="hidden" id="edit-id">
       <div class="field">
-        <label for="device-serial">Code-ID / Seriennummer *</label>
-        <input id="device-serial" type="text" required maxlength="160" autocomplete="off">
+        <label for="device-ontrack-code">Hilti ON!Track-Code</label>
+        <input id="device-ontrack-code" type="text" maxlength="500" autocomplete="off" placeholder="Gescannten ON!Track-Code hier erfassen">
+        <button class="secondary" id="move-code-to-serial" type="button" style="margin-top:8px">↔ In Seriennummer verschieben</button>
+      </div>
+      <div class="field">
+        <label for="device-serial-number">Seriennummer</label>
+        <input id="device-serial-number" type="text" maxlength="160" autocomplete="off" placeholder="Seriennummer vom Typenschild">
       </div>
       <div class="field">
         <span class="field-label">Kategorie *</span>
@@ -203,12 +211,13 @@
           <button type="button" class="category-button" data-category="maschine" aria-pressed="true">🛠️ Maschine</button>
           <button type="button" class="category-button" data-category="akku" aria-pressed="false">🔋 Akku</button>
           <button type="button" class="category-button" data-category="ladegeraet" aria-pressed="false">⚡ Ladegerät</button>
-          <button type="button" class="category-button" data-category="zubehoer" aria-pressed="false">🧰 Koffer / Zubehör</button>
+          <button type="button" class="category-button" data-category="koffer" aria-pressed="false">🧰 Koffer</button>
+          <button type="button" class="category-button" data-category="zubehoer" aria-pressed="false">🔧 Zubehör</button>
         </div>
       </div>
       <div class="field">
-        <label for="device-type">Gerätetyp / Bezeichnung *</label>
-        <input id="device-type" type="text" required maxlength="120" placeholder="z. B. TE 6-22">
+        <label for="device-type">Typ / Bezeichnung *</label>
+        <input id="device-type" type="text" required maxlength="120" placeholder="Gerätetyp auswählen oder eingeben">
         <div class="suggestions" id="type-suggestions" aria-label="Gerätetyp als Schnell-Chip auswählen"></div>
       </div>
       <div class="field">
@@ -245,13 +254,15 @@
         maschine: { label: "Maschine", icon: "🛠️" },
         akku: { label: "Akku", icon: "🔋" },
         ladegeraet: { label: "Ladegerät", icon: "⚡" },
-        zubehoer: { label: "Koffer / Zubehör", icon: "🧰" }
+        koffer: { label: "Koffer", icon: "🧰" },
+        zubehoer: { label: "Zubehör", icon: "🔧" }
       };
       const suggestions = {
-        maschine: ["TE 6-22", "TE 30-22", "TE 2-22", "SF 6H-22", "SF 4-22", "SID 4-22", "AG 4S-22", "SC 30WR-22", "PM 30-MG"],
-        akku: ["B 22-55", "B 22-85", "B 22-110", "B 22-170", "B 22-255"],
-        ladegeraet: ["C 4/36-350", "C 6-22", "C 8-22"],
-        zubehoer: ["Hilti Koffer", "ON!Track Tag", "Zubehör"]
+        maschine: ["TE 8-22", "SF 4-22", "Multitool", "VC 2D-22", "VC 2L-22 PK"],
+        akku: ["B 22-85", "B 22-195"],
+        ladegeraet: ["C 8-22"],
+        koffer: ["Maschinenkoffer, hoch", "Maschinenkoffer, flach", "Kleinteile Box"],
+        zubehoer: ["Strahler", "Handlampe", "Ventilator", "Rollbrett", "Absaugung, T8"]
       };
       const $ = (selector) => document.querySelector(selector);
       const dbPromise = new Promise((resolve, reject) => {
@@ -291,6 +302,7 @@
       const getDevice = (id) => store("devices", "readonly", (items) => items.get(id));
       const putDevice = (device) => store("devices", "readwrite", (items) => items.put(device));
       const deleteDevice = (id) => store("devices", "readwrite", (items) => items.delete(id));
+      const clearDevices = () => store("devices", "readwrite", (items) => items.clear());
       const readSetting = (key) => store("settings", "readonly", (items) => items.get(key));
       const writeSetting = (key, value) => store("settings", "readwrite", (items) => items.put({ key, value }));
 
@@ -315,15 +327,22 @@
         return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString("de-DE");
       }
       function safeCategory(device) {
-        return categories[device.category] || categories.maschine;
+        if (categories[device.category]) return categories[device.category];
+        if (/koffer/i.test(String(device.category || ""))) return categories.koffer;
+        return categories.zubehoer;
       }
-      function isOnTrackDevice(device) {
-        const code = String(device.serial || "").trim();
-        const identity = `${code} ${String(device.tagId || "")}`;
-        return Boolean(device.tagId) ||
-          /on\s*!?\s*track|hilti\.com/i.test(identity) ||
-          /^(?:ONTRACK|ONT|OT|TAG)[-_:#]?[A-Z0-9]{4,}$/i.test(code) ||
-          /^[A-F0-9]{8}(?:-[A-F0-9]{4}){3}-[A-F0-9]{12}$/i.test(code);
+      function isLegacyOnTrackCode(value) {
+        return /on\s*!?\s*track|hilti\.com/i.test(String(value || "")) ||
+          /^(?:ONTRACK|ONT|OT|TAG)[-_:#]?[A-Z0-9]{4,}$/i.test(String(value || "").trim());
+      }
+      function getSerialNumber(device) {
+        if (typeof device.serialNumber === "string") return device.serialNumber;
+        return isLegacyOnTrackCode(device.serial) ? "" : device.serial || "";
+      }
+      function getOnTrackCode(device) {
+        if (typeof device.onTrackCode === "string") return device.onTrackCode;
+        if (isLegacyOnTrackCode(device.serial)) return device.serial;
+        return device.tagId || "";
       }
       function loadVehicleRegistration() {
         try {
@@ -345,7 +364,17 @@
         }
       }
       async function refreshDevices() {
-        devices = await getAllDevices();
+        const storedDevices = await getAllDevices();
+        devices = storedDevices.map((device) => ({
+          ...device,
+          serialNumber: getSerialNumber(device),
+          onTrackCode: getOnTrackCode(device)
+        }));
+        const legacyDevices = devices.filter((device, index) =>
+          typeof storedDevices[index].serialNumber !== "string" ||
+          typeof storedDevices[index].onTrackCode !== "string"
+        );
+        if (legacyDevices.length) await Promise.all(legacyDevices.map(putDevice));
         devices.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
         renderDevices();
       }
@@ -353,7 +382,9 @@
         const query = normalize($("#list-search").value);
         const visible = devices.filter((device) => {
           const matchesCategory = currentFilter === "all" || device.category === currentFilter;
-          const haystack = normalize([device.serial, device.type, device.owner, device.note].join(" "));
+          const serialNumber = getSerialNumber(device);
+          const onTrackCode = getOnTrackCode(device);
+          const haystack = normalize([serialNumber, onTrackCode, device.type, device.owner, device.note].join(" "));
           return matchesCategory && (!query || haystack.includes(query));
         });
         $("#device-count").textContent = `${devices.length} ${devices.length === 1 ? "Gerät" : "Geräte"}`;
@@ -364,13 +395,21 @@
         }
         list.innerHTML = visible.map((device) => {
           const category = safeCategory(device);
-          const details = [category.label, `Code: ${device.serial}`, device.owner ? `Zugeordnet: ${device.owner}` : "", device.note || ""].filter(Boolean);
+          const serialNumber = getSerialNumber(device);
+          const onTrackCode = getOnTrackCode(device);
+          const details = [
+            category.label,
+            `Seriennummer: ${serialNumber || "–"}`,
+            `ON!Track-Code: ${onTrackCode || "–"}`,
+            device.owner ? `Zugeordnet: ${device.owner}` : "",
+            device.note || ""
+          ].filter(Boolean);
           return `<article class="device">
             ${device.photo ? `<img class="device-photo" src="${escapeHtml(device.photo)}" alt="Foto: ${escapeHtml(device.type)}">` : `<span class="device-icon" aria-hidden="true">${category.icon}</span>`}
             <div><h3>${category.icon} ${escapeHtml(device.type || "Gerät")}</h3><p>${details.map(escapeHtml).join(" · ")}</p></div>
             <div class="device-actions">
-              <button class="secondary" type="button" data-edit="${escapeHtml(device.id)}" aria-label="Bearbeiten: ${escapeHtml(device.type)}">Bearbeiten</button>
-              <button class="danger" type="button" data-delete="${escapeHtml(device.id)}" aria-label="Löschen: ${escapeHtml(device.type)}">Löschen</button>
+              <button class="secondary" type="button" data-edit="${escapeHtml(device.id)}" aria-label="Bearbeiten: ${escapeHtml(device.type)}">✏️ Bearbeiten</button>
+              <button class="danger" type="button" data-delete="${escapeHtml(device.id)}" aria-label="Löschen: ${escapeHtml(device.type)}">🗑️ Löschen</button>
             </div>
           </article>`;
         }).join("");
@@ -405,10 +444,13 @@
         if (!q) return [];
         const searchedTagId = normalize(extractHiltiTagId(query));
         return devices.filter((device) => {
-          const serial = normalize(device.serial);
-          const tagId = normalize(device.tagId || extractHiltiTagId(device.serial));
-          return serial === q || (searchedTagId && tagId === searchedTagId) ||
-            (q.length >= 4 && serial.includes(q)) || tagId === q;
+          const serial = normalize(getSerialNumber(device));
+          const onTrackCode = normalize(getOnTrackCode(device));
+          const tagId = normalize(device.tagId || extractHiltiTagId(onTrackCode));
+          return serial === q || onTrackCode === q ||
+            (searchedTagId && (tagId === searchedTagId || onTrackCode === normalize(query))) ||
+            (q.length >= 4 && (serial.includes(q) || onTrackCode.includes(q) || tagId.includes(q))) ||
+            tagId === q;
         });
       }
       function renderSearch(query) {
@@ -426,8 +468,8 @@
               <h3>${owner && owner !== normalize(ownName) ? `ℹ️ ZUGEORDNET AN: ${escapeHtml(device.owner)}` : "✅ MEIN GERÄT"}</h3>
               <span class="device-name">${category.icon} ${escapeHtml(device.type)}</span>
               <p><strong>Kategorie:</strong> ${escapeHtml(category.label)}</p>
-              <p><strong>Seriennummer / Code:</strong> ${escapeHtml(device.serial)}</p>
-              ${(device.tagId || extractHiltiTagId(device.serial)) ? `<p><strong>Hilti-Tag-ID:</strong> ${escapeHtml(device.tagId || extractHiltiTagId(device.serial))}</p>` : ""}
+              <p><strong>Seriennummer:</strong> ${escapeHtml(getSerialNumber(device) || "Nicht erfasst")}</p>
+              <p><strong>Hilti ON!Track-Code:</strong> ${escapeHtml(getOnTrackCode(device) || "Nicht erfasst")}</p>
               ${device.note ? `<p><strong>Notiz / Übergabe:</strong> ${escapeHtml(device.note)}</p>` : ""}
               ${device.owner ? `<p><strong>Eigentümer / Monteur:</strong> ${escapeHtml(device.owner)}</p>` : ""}
               ${device.photo ? `<img class="result-photo" src="${escapeHtml(device.photo)}" alt="Foto: ${escapeHtml(device.type)}">` : ""}
@@ -441,7 +483,7 @@
         } else {
           result.innerHTML = `<article class="status-card unknown">
             <h3>⚠️ UNBEKANNTER CODE – Nicht in meiner Liste!</h3>
-            <p><strong>Gescannter Code:</strong> ${escapeHtml(query.trim())}</p>
+            <p><strong>Gesuchter Code:</strong> ${escapeHtml(query.trim())}</p>
             ${extractHiltiTagId(query) ? `<p><strong>Hilti-Tag-ID:</strong> ${escapeHtml(extractHiltiTagId(query))}</p>` : ""}
             <div class="status-actions">
               <button class="primary" type="button" id="add-unknown">+ Jetzt meiner Liste hinzufügen</button>
@@ -449,7 +491,7 @@
               <button class="secondary" type="button" data-clear-search>✕ Schließen / Abbrechen</button>
             </div>
           </article>`;
-          $("#add-unknown").addEventListener("click", () => openForm({ serial: query.trim() }));
+          $("#add-unknown").addEventListener("click", () => openForm({ onTrackCode: query.trim() }));
         }
       }
       async function getOwnName() {
@@ -466,7 +508,8 @@
         const isEdit = Boolean(device.id);
         $("#form-title").textContent = isEdit ? "Gerät bearbeiten" : "Gerät hinzufügen";
         $("#edit-id").value = device.id || "";
-        $("#device-serial").value = device.serial || "";
+        $("#device-serial-number").value = getSerialNumber(device);
+        $("#device-ontrack-code").value = getOnTrackCode(device);
         $("#device-type").value = device.type || "";
         $("#device-note").value = isEdit ? device.note || "" : `Flottentausch ${formatDate(new Date())}`;
         $("#device-owner").value = isEdit ? device.owner || "" : await getOwnName();
@@ -485,6 +528,17 @@
         $("#type-suggestions").innerHTML = (suggestions[selectedCategory] || []).map((name) =>
           `<button class="suggestion" type="button" data-suggestion="${escapeHtml(name)}">${escapeHtml(name)}</button>`
         ).join("");
+      }
+      function moveOnTrackCodeToSerial() {
+        const code = $("#device-ontrack-code").value.trim();
+        if (!code) {
+          notify("Es ist kein ON!Track-Code zum Verschieben eingetragen.");
+          return;
+        }
+        const serial = $("#device-serial-number").value.trim();
+        $("#device-serial-number").value = code;
+        $("#device-ontrack-code").value = serial;
+        $("#device-serial-number").focus();
       }
       function renderPhoto() {
         const preview = $("#photo-preview");
@@ -513,10 +567,11 @@
       }
       async function saveForm(event) {
         event.preventDefault();
-        const serial = $("#device-serial").value.trim();
+        const serialNumber = $("#device-serial-number").value.trim();
+        const onTrackCode = $("#device-ontrack-code").value.trim();
         const type = $("#device-type").value.trim();
-        if (!serial || !type) {
-          notify("Bitte Code/Seriennummer und Gerätetyp ausfüllen.");
+        if ((!serialNumber && !onTrackCode) || !type) {
+          notify("Bitte mindestens Seriennummer oder ON!Track-Code sowie den Typ ausfüllen.");
           return;
         }
         const owner = $("#device-owner").value.trim();
@@ -531,7 +586,8 @@
         const now = new Date().toISOString();
         const device = {
           ...previous,
-          id, serial, tagId: extractHiltiTagId(serial), category: selectedCategory, type, owner,
+          id, serialNumber, onTrackCode, serial: serialNumber || onTrackCode,
+          tagId: extractHiltiTagId(onTrackCode), category: selectedCategory, type, owner,
           note: $("#device-note").value.trim(), photo: currentPhoto,
           updatedAt: now, createdAt: previous?.createdAt || now
         };
@@ -543,7 +599,7 @@
         }
         $("#device-dialog").close();
         await refreshDevices();
-        renderSearch(serial);
+        renderSearch(serialNumber || onTrackCode);
         notify("Gerät gespeichert.");
       }
       async function beginScanner() {
@@ -686,25 +742,47 @@
         download(`hilti-inventar-${new Date().toISOString().slice(0, 10)}.json`, JSON.stringify(backup, null, 2), "application/json");
       }
       function validImportedDevice(device) {
-        return device && typeof device === "object" && typeof device.serial === "string" && device.serial.trim() &&
-          typeof device.type === "string" && device.type.trim() && categories[device.category];
+        if (!device || typeof device !== "object" || typeof device.type !== "string" || !device.type.trim() || !categories[device.category]) return false;
+        const serialNumber = typeof device.serialNumber === "string" ? device.serialNumber : "";
+        const onTrackCode = typeof device.onTrackCode === "string" ? device.onTrackCode : "";
+        const legacySerial = typeof device.serial === "string" ? device.serial : "";
+        return Boolean(serialNumber.trim() || onTrackCode.trim() || legacySerial.trim());
       }
       async function importJson(file) {
         const parsed = JSON.parse(await file.text());
         const incoming = Array.isArray(parsed) ? parsed : parsed?.devices;
         if (!Array.isArray(incoming) || !incoming.every(validImportedDevice)) throw new Error("Backup-Format ungültig. Erwartet wird ein Hilti-Inventar-JSON mit gültigen Geräten.");
-        const existingBySerial = new Map(devices.map((device) => [normalize(device.serial), device]));
+        const existingByIdentifier = new Map();
+        for (const existing of devices) {
+          for (const identifier of [getSerialNumber(existing), getOnTrackCode(existing)]) {
+            if (identifier) existingByIdentifier.set(normalize(identifier), existing);
+          }
+        }
         for (const raw of incoming) {
-          const duplicate = existingBySerial.get(normalize(raw.serial));
+          const legacySerial = typeof raw.serial === "string" ? raw.serial : "";
+          const serialNumber = typeof raw.serialNumber === "string"
+            ? raw.serialNumber
+            : isLegacyOnTrackCode(legacySerial) ? "" : legacySerial;
+          const onTrackCode = typeof raw.onTrackCode === "string"
+            ? raw.onTrackCode
+            : isLegacyOnTrackCode(legacySerial) ? legacySerial : raw.tagId || "";
+          const duplicate = [serialNumber, onTrackCode]
+            .map((identifier) => existingByIdentifier.get(normalize(identifier)))
+            .find(Boolean);
           const device = {
             ...raw,
             id: duplicate?.id || raw.id || (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(16).slice(2)}`),
-            tagId: raw.tagId || extractHiltiTagId(raw.serial),
+            serialNumber,
+            onTrackCode,
+            serial: serialNumber || onTrackCode,
+            tagId: raw.tagId || extractHiltiTagId(onTrackCode),
             updatedAt: raw.updatedAt || new Date().toISOString(),
             createdAt: raw.createdAt || new Date().toISOString()
           };
           await putDevice(device);
-          existingBySerial.set(normalize(device.serial), device);
+          for (const identifier of [serialNumber, onTrackCode]) {
+            if (identifier) existingByIdentifier.set(normalize(identifier), device);
+          }
         }
         await refreshDevices();
         notify(`${incoming.length} Geräte aus dem Backup importiert.`);
@@ -717,9 +795,11 @@
         }
         const pdf = new window.jspdf.jsPDF({ unit: "mm", format: "a4" });
         const margin = 14;
-        const columnWidths = [40, 30, 56, 56];
-        const serialDevices = devices.filter((device) => !isOnTrackDevice(device));
-        const onTrackDevices = devices.filter(isOnTrackDevice);
+        const columnWidths = [33, 26, 35, 42, 44];
+        const sortedDevices = [...devices].sort((a, b) =>
+          safeCategory(a).label.localeCompare(safeCategory(b).label, "de") ||
+          String(a.type || "").localeCompare(String(b.type || ""), "de")
+        );
         pdf.setFont("helvetica", "bold");
         pdf.setFontSize(18);
         pdf.text("Meine Hilti-Flotte – Inventarliste", margin, 17);
@@ -729,72 +809,55 @@
         pdf.text(`Fahrzeug / Kennzeichen: ${vehicleRegistration || "Nicht angegeben"}`, margin, 32);
         pdf.text(`Erstellt am ${new Date().toLocaleDateString("de-DE")} · ${devices.length} Geräte`, margin, 39);
 
-        function drawColumnHeader(y, codeLabel) {
-          const labels = ["Typ", "Kategorie", codeLabel, "Notiz / Datum"];
+        function drawColumnHeader(y) {
+          const labels = ["Typ", "Kategorie", "Seriennummer", "ON!Track-Code", "Notiz / Datum"];
           let x = margin;
           pdf.setFont("helvetica", "bold");
-          pdf.setFontSize(8);
-          pdf.setDrawColor(169, 178, 186);
-          pdf.setFillColor(232, 236, 239);
+          pdf.setFontSize(7.5);
+          pdf.setDrawColor(30, 36, 43);
+          pdf.setFillColor(30, 36, 43);
+          pdf.setTextColor(255, 255, 255);
           labels.forEach((label, index) => {
-            pdf.rect(x, y, columnWidths[index], 9, "FD");
-            pdf.text(label, x + 2, y + 5.8);
+            pdf.rect(x, y, columnWidths[index], 10, "F");
+            pdf.text(pdf.splitTextToSize(label, columnWidths[index] - 4), x + 2, y + 6.5);
             x += columnWidths[index];
           });
-          return y + 9;
+          pdf.setTextColor(30, 36, 43);
+          pdf.setDrawColor(169, 178, 186);
+          return y + 10;
         }
 
-        function drawSection(title, entries, codeLabel, y) {
-          pdf.setFont("helvetica", "bold");
-          pdf.setFontSize(15);
-          pdf.text(`${title} (${entries.length})`, margin, y);
-          y += 7;
-          if (!entries.length) {
-            pdf.setFont("helvetica", "normal");
-            pdf.setFontSize(10);
-            pdf.text("Keine Geräte in dieser Gruppe.", margin, y + 2);
-            return y + 10;
-          }
-
-          y = drawColumnHeader(y, codeLabel);
-          for (const device of entries) {
-            const code = codeLabel === "ON!Track-Code / ID"
-              ? device.tagId || extractHiltiTagId(device.serial) || device.serial || ""
-              : device.serial || "";
-            const values = [device.type || "Gerät", safeCategory(device).label, code, device.note || ""];
+        let y = drawColumnHeader(47);
+        for (const device of sortedDevices) {
+            const values = [
+              device.type || "Gerät",
+              safeCategory(device).label,
+              getSerialNumber(device),
+              getOnTrackCode(device),
+              device.note || ""
+            ];
             const wrapped = values.map((value, index) => pdf.splitTextToSize(String(value), columnWidths[index] - 4));
-            const rowHeight = Math.max(9, ...wrapped.map((lines) => lines.length * 4 + 4));
+            const rowHeight = Math.max(10, ...wrapped.map((lines) => lines.length * 4 + 4));
             if (y + rowHeight > 281) {
               pdf.addPage();
               pdf.setFont("helvetica", "normal");
               pdf.setFontSize(9);
               pdf.text("Meine Hilti-Flotte – Inventarliste (Fortsetzung)", margin, 12);
-              y = drawColumnHeader(16, codeLabel);
+              y = drawColumnHeader(16);
             }
 
             let x = margin;
             pdf.setFont("helvetica", "normal");
-            pdf.setFontSize(8);
+            pdf.setFontSize(7.5);
             pdf.setDrawColor(210, 215, 220);
             values.forEach((value, index) => {
-              pdf.rect(x, y, columnWidths[index], rowHeight);
+              pdf.setFillColor(255, 255, 255);
+              pdf.rect(x, y, columnWidths[index], rowHeight, "FD");
               pdf.text(wrapped[index], x + 2, y + 4.5);
               x += columnWidths[index];
             });
             y += rowHeight;
-          }
-          return y + 8;
         }
-
-        let y = drawSection("1. Geräte nach Seriennummer", serialDevices, "Seriennummer", 50);
-        if (serialDevices.length && onTrackDevices.length) {
-          pdf.addPage();
-          y = 20;
-        } else if (y > 250) {
-          pdf.addPage();
-          y = 20;
-        }
-        drawSection("2. Geräte nach Hilti ON!Track-Code", onTrackDevices, "ON!Track-Code / ID", y);
 
         const pageCount = pdf.getNumberOfPages();
         for (let pageNumber = 1; pageNumber <= pageCount; pageNumber += 1) {
@@ -813,8 +876,11 @@
       $("#scan-result").addEventListener("click", (event) => {
         const nextScan = event.target.closest("[data-next-scan]");
         const clearSearch = event.target.closest("[data-clear-search]");
+        const edit = event.target.closest("[data-edit]");
         if (nextScan) startNextScan().catch((error) => notify(`Scanner konnte nicht gestartet werden: ${error.message}`));
         if (clearSearch) clearSearchResult().catch((error) => notify(`Ergebnis konnte nicht geschlossen werden: ${error.message}`));
+        if (edit) getDevice(edit.dataset.edit).then((device) => device && openForm(device))
+          .catch((error) => notify(`Gerät konnte nicht geöffnet werden: ${error.message}`));
       });
       $("#list-search").addEventListener("input", renderDevices);
       document.querySelectorAll(".filter-chip").forEach((button) => button.addEventListener("click", () => {
@@ -826,6 +892,19 @@
       $("#type-suggestions").addEventListener("click", (event) => {
         const suggestion = event.target.closest("[data-suggestion]");
         if (suggestion) $("#device-type").value = suggestion.dataset.suggestion;
+      });
+      $("#move-code-to-serial").addEventListener("click", moveOnTrackCodeToSerial);
+      $("#delete-all").addEventListener("click", async () => {
+        if (!devices.length || !window.confirm("Möchtest du wirklich alle gespeicherten Geräte unwiderruflich löschen?")) return;
+        try {
+          await clearDevices();
+          await refreshDevices();
+          $("#quick-search").value = "";
+          $("#scan-result").innerHTML = "";
+          notify("Alle Geräte wurden gelöscht.");
+        } catch (error) {
+          notify(`Geräte konnten nicht gelöscht werden: ${error.message}`);
+        }
       });
       $("#device-list").addEventListener("click", async (event) => {
         const edit = event.target.closest("[data-edit]");
