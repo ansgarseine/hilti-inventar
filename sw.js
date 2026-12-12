@@ -1,4 +1,4 @@
-const CACHE_NAME = "hilti-flotte-v8";
+const CACHE_NAME = "hilti-flotte-v9";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -24,6 +24,8 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const requestUrl = new URL(event.request.url);
+  const firebaseHosts = ["googleapis.com", "firebaseio.com", "gstatic.com", "firebaseapp.com"];
+  if (firebaseHosts.some((host) => requestUrl.hostname === host || requestUrl.hostname.endsWith(`.${host}`))) return;
   if (requestUrl.origin !== self.location.origin) return;
   event.respondWith(
     caches.match(event.request).then((cached) => cached || fetch(event.request).then((response) => {

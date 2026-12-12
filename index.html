@@ -32,13 +32,20 @@
     button, input, select, textarea { font: inherit; }
     button { cursor: pointer; }
     .topbar { background: var(--ink); color: white; border-bottom: 5px solid var(--red); }
-    .topbar-inner { max-width: 920px; margin: auto; padding: 10px 20px; }
+    .topbar-inner { max-width: 920px; margin: auto; padding: 10px 20px; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; }
     .header-assignment { display: grid; grid-template-columns: 1fr minmax(190px, 260px); align-items: center; gap: 16px; }
     .header-owner { display: grid; gap: 2px; }
     .header-owner span, .header-assignment label { color: #d6dade; font-size: .82rem; font-weight: 700; }
     .header-owner strong { font-size: 1.1rem; }
     .vehicle-field { display: grid; gap: 4px; }
     .header-assignment input { color: var(--ink); min-height: 40px; }
+    .cloud-controls { display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+    .cloud-controls button { min-height: 40px; padding: 8px 11px; }
+    .cloud-status { color: #d6dade; font-size: .82rem; white-space: nowrap; }
+    .cloud-status.connected { color: #a7f3bd; font-weight: 750; }
+    .cloud-email { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: .84rem; }
+    #google-sign-in { background: white; color: var(--ink); }
+    #google-sign-in:hover { background: var(--soft); }
     main { width: min(100% - 24px, 920px); margin: 20px auto 50px; }
     .offline-note { padding: 10px 13px; border-radius: 9px; background: #e3eef9; color: #163d62; font-size: .88rem; margin-bottom: 14px; }
     .view-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 14px; }
@@ -119,7 +126,9 @@
     @media (max-width: 520px) {
       main { width: min(100% - 16px, 920px); margin-top: 10px; }
       .topbar-inner { padding: 9px 14px; }
+      .topbar-inner { grid-template-columns: 1fr; }
       .header-assignment { grid-template-columns: 1fr minmax(145px, 42%); gap: 9px; }
+      .cloud-controls { justify-content: flex-start; }
       .device { grid-template-columns: auto 1fr; }
       .device-actions { grid-column: 1 / -1; justify-content: start; }
       .inventory-link { align-items: flex-start; flex-direction: column; }
@@ -147,6 +156,12 @@
           <label for="vehicle-registration">Kfz-Kennzeichen</label>
           <input id="vehicle-registration" type="text" maxlength="40" autocomplete="off" placeholder="z. B. MA - AB 1234">
         </div>
+      </div>
+      <div class="cloud-controls" aria-label="Cloud-Synchronisation">
+        <span class="cloud-status" id="sync-status" role="status">💾 Nur auf diesem Gerät</span>
+        <span class="cloud-email" id="cloud-email" hidden></span>
+        <button class="secondary" id="google-sign-in" type="button">Mit Google anmelden</button>
+        <button class="secondary" id="google-sign-out" type="button" hidden>Abmelden</button>
       </div>
     </div>
   </header>
@@ -269,6 +284,18 @@
       const DB_NAME = "hilti-inventar";
       const DB_VERSION = 1;
       const VEHICLE_STORAGE_KEY = "hilti-inventar-fahrzeug-kennzeichen";
+      const DEVICE_STORAGE_KEY = "hilti-inventar-devices";
+      const PROFILE_STORAGE_KEY = "hilti-inventar-profile";
+      const CLOUD_OWNER_SETTING = "cloudOwnerUid";
+      const firebaseConfig = {
+        apiKey: "AIzaSyCClXzcLf93Bz7RWbKleQESN5HxP5H4tpY",
+        authDomain: "hilti-inventar.firebaseapp.com",
+        projectId: "hilti-inventar",
+        storageBucket: "hilti-inventar.firebasestorage.app",
+        messagingSenderId: "417280282891",
+        appId: "1:417280282891:web:2cadd85fa4cab9a838920e",
+        measurementId: "G-9ME2ZZH5VH"
+      };
       const categories = {
         maschine: { label: "Maschine", icon: "🛠️" },
         akku: { label: "Akku", icon: "🔋" },
@@ -307,6 +334,22 @@
       let vehicleRegistration = "";
       let deferredInstall = null;
       let toastTimer;
+      let firebaseApi = null;
+      let firebaseAuth = null;
+      let firestore = null;
+      let cloudUser = null;
+      let cloudInitPromise = null;
+      let unsubscribeDevices = null;
+      let unsubscribeProfile = null;
+      let profileSaveTimer = null;
+      let deviceSnapshotQueue = Promise.resolve();
+      let cloudSyncGeneration = 0;
+      let devicesServerReady = false;
+      let profileServerReady = false;
+      let devicesPendingWrites = false;
+      let profilePendingWrites = false;
+      let storageMirrorWarningShown = false;
+      let applyingCloudProfile = false;
 
       function store(storeName, mode, action) {
         return dbPromise.then((db) => new Promise((resolve, reject) => {
@@ -324,6 +367,368 @@
       const clearDevices = () => store("devices", "readwrite", (items) => items.clear());
       const readSetting = (key) => store("settings", "readonly", (items) => items.get(key));
       const writeSetting = (key, value) => store("settings", "readwrite", (items) => items.put({ key, value }));
+
+      function setCloudStatus(message, connected = false) {
+        const status = $("#sync-status");
+        status.textContent = message;
+        status.classList.toggle("connected", connected);
+      }
+      function renderAuthState(user) {
+        const signedIn = Boolean(user);
+        $("#google-sign-in").hidden = signedIn;
+        $("#google-sign-out").hidden = !signedIn;
+        $("#cloud-email").hidden = !signedIn;
+        $("#cloud-email").textContent = user?.email || "";
+        if (!signedIn) setCloudStatus("💾 Nur auf diesem Gerät");
+      }
+      function stopCloudSubscriptions() {
+        unsubscribeDevices?.();
+        unsubscribeProfile?.();
+        unsubscribeDevices = null;
+        unsubscribeProfile = null;
+        devicesServerReady = false;
+        profileServerReady = false;
+        devicesPendingWrites = false;
+        profilePendingWrites = false;
+      }
+      function reportCloudError(message, error) {
+        console.error(message, error);
+        setCloudStatus("⚠️ Sync-Fehler");
+        notify(`${message}: ${error.message || "Unbekannter Fehler"}`);
+      }
+      async function initializeCloud() {
+        if (cloudInitPromise) return cloudInitPromise;
+        cloudInitPromise = (async () => {
+          const [appModule, authModule, firestoreModule] = await Promise.all([
+            import("https://www.gstatic.com/firebasejs/13.5.0/firebase-app.js"),
+            import("https://www.gstatic.com/firebasejs/13.5.0/firebase-auth.js"),
+            import("https://www.gstatic.com/firebasejs/13.5.0/firebase-firestore.js")
+          ]);
+          firebaseApi = { ...authModule, ...firestoreModule };
+          const app = appModule.initializeApp(firebaseConfig);
+          firebaseAuth = firebaseApi.getAuth(app);
+          try {
+            firestore = firebaseApi.initializeFirestore(app, {
+              localCache: firebaseApi.persistentLocalCache({
+                tabManager: firebaseApi.persistentMultipleTabManager()
+              })
+            });
+          } catch (error) {
+            console.error("Persistent Firestore cache is unavailable; using the default cache.", error);
+            notify("Firestore-Offline-Cache nicht verfügbar. Der lokale Bestand bleibt in IndexedDB gesichert.");
+            firestore = firebaseApi.getFirestore(app);
+          }
+          firebaseApi.onAuthStateChanged(firebaseAuth, (user) => {
+            handleAuthStateChanged(user).catch((error) => reportCloudError("Cloud-Synchronisation fehlgeschlagen", error));
+          }, (error) => reportCloudError("Google-Anmeldung konnte nicht geprüft werden", error));
+          try {
+            await firebaseApi.getRedirectResult(firebaseAuth);
+          } catch (error) {
+            reportCloudError("Google-Anmeldung konnte nicht abgeschlossen werden", error);
+          }
+          return true;
+        })().catch((error) => {
+          cloudInitPromise = null;
+          setCloudStatus(navigator.onLine ? "⚠️ Cloud nicht erreichbar" : "📴 Offline – lokale Daten aktiv");
+          throw error;
+        });
+        return cloudInitPromise;
+      }
+      function getUserDevicesRef(uid) {
+        return firebaseApi.collection(firestore, "users", uid, "devices");
+      }
+      function getUserDeviceRef(uid, id) {
+        return firebaseApi.doc(firestore, "users", uid, "devices", encodeURIComponent(String(id)));
+      }
+      function getUserProfileRef(uid) {
+        return firebaseApi.doc(firestore, "users", uid, "settings", "profile");
+      }
+      async function getLocalProfile() {
+        const [savedName, savedVehicle] = await Promise.all([
+          readSetting("ownName"),
+          readSetting("vehicleRegistration")
+        ]);
+        return {
+          ownerName: savedName?.value || ownName,
+          vehicleRegistration: savedVehicle?.value || vehicleRegistration
+        };
+      }
+      async function getMigrationProfile(uid) {
+        const savedCloudOwner = await readSetting(CLOUD_OWNER_SETTING);
+        if (savedCloudOwner?.value && savedCloudOwner.value !== uid) {
+          return { ownerName: "Ansgar", vehicleRegistration: "" };
+        }
+        return getLocalProfile();
+      }
+      async function getMigrationDevices(uid) {
+        const savedCloudOwner = await readSetting(CLOUD_OWNER_SETTING);
+        if (savedCloudOwner?.value && savedCloudOwner.value !== uid) return [];
+        const indexedDevices = await getAllDevices();
+        let mirroredDevices = [];
+        try {
+          const parsed = JSON.parse(localStorage.getItem(DEVICE_STORAGE_KEY) || "[]");
+          if (Array.isArray(parsed)) mirroredDevices = parsed.filter((device) =>
+            device && typeof device === "object" && typeof device.id === "string"
+          );
+        } catch (error) {
+          console.error("Local device mirror could not be read.", error);
+        }
+        const merged = new Map();
+        for (const device of mirroredDevices) merged.set(device.id, device);
+        for (const device of indexedDevices) merged.set(String(device.id), device);
+        return [...merged.values()];
+      }
+      async function commitDeviceBatches(uid, incoming, profile) {
+        const chunkSize = 450;
+        const batches = [];
+        for (let index = 0; index < incoming.length; index += chunkSize) {
+          const batch = firebaseApi.writeBatch(firestore);
+          incoming.slice(index, index + chunkSize).forEach((device) => {
+            batch.set(getUserDeviceRef(uid, device.id), device);
+          });
+          batches.push(batch.commit());
+        }
+        if (profile) {
+          const batch = firebaseApi.writeBatch(firestore);
+          batch.set(getUserProfileRef(uid), profile, { merge: true });
+          batches.push(batch.commit());
+        }
+        await Promise.all(batches);
+      }
+      async function reconcileCloudDevices(user, snapshot, generation) {
+        const remoteDevices = snapshot.docs.map((item) => item.data());
+        const localDevices = await getMigrationDevices(user.uid);
+        const remoteIds = new Set(remoteDevices.map((device) => String(device.id || "")));
+        const missingDevices = localDevices.filter((device) => !remoteIds.has(String(device.id)));
+        const localProfile = await getMigrationProfile(user.uid);
+        const profileSnapshot = await firebaseApi.getDoc(getUserProfileRef(user.uid));
+        if (generation !== cloudSyncGeneration || cloudUser?.uid !== user.uid) return false;
+        const shouldUploadProfile = !profileSnapshot.exists();
+        if (missingDevices.length || shouldUploadProfile) {
+          await commitDeviceBatches(user.uid, missingDevices, shouldUploadProfile ? localProfile : null);
+        }
+        await writeSetting(CLOUD_OWNER_SETTING, user.uid);
+        return remoteDevices.length === 0 && missingDevices.length > 0;
+      }
+      async function replaceLocalDevices(remoteDevices, isCurrent = () => true) {
+        const db = await dbPromise;
+        if (!isCurrent()) return;
+        await new Promise((resolve, reject) => {
+          const transaction = db.transaction("devices", "readwrite");
+          const items = transaction.objectStore("devices");
+          items.clear();
+          remoteDevices.forEach((device) => items.put(device));
+          transaction.oncomplete = resolve;
+          transaction.onerror = () => reject(transaction.error || new Error("Cloud-Bestand konnte lokal nicht übernommen werden."));
+          transaction.onabort = () => reject(transaction.error || new Error("Übernahme des Cloud-Bestands wurde abgebrochen."));
+        });
+      }
+      async function mergeCachedCloudDevices(snapshot, user, generation) {
+        const savedCloudOwner = await readSetting(CLOUD_OWNER_SETTING);
+        const sameOwner = !savedCloudOwner?.value || savedCloudOwner.value === user.uid;
+        const localDevices = sameOwner ? await getAllDevices() : [];
+        const merged = new Map(localDevices.map((device) => [String(device.id), device]));
+        for (const item of snapshot.docs) {
+          const data = item.data();
+          const id = typeof data.id === "string" ? data.id : item.id;
+          const local = merged.get(id);
+          const remote = { ...data, id, serialNumber: getSerialNumber(data), onTrackCode: getOnTrackCode(data) };
+          if (local && String(local.updatedAt || "") > String(remote.updatedAt || "")) continue;
+          if (local?.photo && typeof remote.photo !== "string") remote.photo = local.photo;
+          merged.set(id, remote);
+        }
+        if (generation !== cloudSyncGeneration || cloudUser?.uid !== user.uid) return;
+        await replaceLocalDevices([...merged.values()], () =>
+          generation === cloudSyncGeneration && cloudUser?.uid === user.uid
+        );
+        if (generation === cloudSyncGeneration && cloudUser?.uid === user.uid) await refreshDevices();
+      }
+      async function applyCloudDevices(snapshot, user, generation) {
+        if (generation !== cloudSyncGeneration || cloudUser?.uid !== user.uid) return;
+        const remoteDevices = snapshot.docs.map((item) => {
+          const data = item.data();
+          return {
+            ...data,
+            id: typeof data.id === "string" ? data.id : item.id,
+            serialNumber: getSerialNumber(data),
+            onTrackCode: getOnTrackCode(data)
+          };
+        });
+        await dbPromise;
+        if (generation !== cloudSyncGeneration || cloudUser?.uid !== user.uid) return;
+        await replaceLocalDevices(remoteDevices, () =>
+          generation === cloudSyncGeneration && cloudUser?.uid === user.uid
+        );
+        if (generation === cloudSyncGeneration && cloudUser?.uid === user.uid) await refreshDevices();
+      }
+      async function applyCloudProfile(profile, user, generation) {
+        if (generation !== cloudSyncGeneration || cloudUser?.uid !== user.uid) return;
+        applyingCloudProfile = true;
+        try {
+          if (typeof profile.ownerName === "string" && profile.ownerName.trim()) {
+            ownName = profile.ownerName.trim();
+            await writeSetting("ownName", ownName);
+            $("#header-owner").textContent = ownName;
+          }
+          if (typeof profile.vehicleRegistration === "string") {
+            vehicleRegistration = profile.vehicleRegistration;
+            $("#vehicle-registration").value = vehicleRegistration;
+            localStorage.setItem(VEHICLE_STORAGE_KEY, vehicleRegistration);
+            await writeSetting("vehicleRegistration", vehicleRegistration);
+          }
+          mirrorLocalData();
+        } finally {
+          applyingCloudProfile = false;
+        }
+      }
+      function updateSyncStatus() {
+        if (cloudUser && devicesServerReady && profileServerReady) {
+          const pendingWrites = devicesPendingWrites || profilePendingWrites;
+          setCloudStatus(pendingWrites ? "☁️ Änderungen werden synchronisiert…" : "☁️ Synchronisiert", !pendingWrites);
+        } else if (cloudUser) {
+          setCloudStatus(navigator.onLine ? "☁️ Verbinde…" : "📴 Offline – Änderungen vorgemerkt");
+        }
+      }
+      async function handleAuthStateChanged(user) {
+        if (cloudUser?.uid === user?.uid && (unsubscribeDevices || !user)) return;
+        cloudSyncGeneration += 1;
+        const generation = cloudSyncGeneration;
+        stopCloudSubscriptions();
+        cloudUser = user;
+        renderAuthState(user);
+        if (!user) return;
+        setCloudStatus("☁️ Verbinde…");
+        const devicesRef = getUserDevicesRef(user.uid);
+        unsubscribeDevices = firebaseApi.onSnapshot(devicesRef, { includeMetadataChanges: true }, (snapshot) => {
+          deviceSnapshotQueue = deviceSnapshotQueue.then(async () => {
+            if (generation !== cloudSyncGeneration || cloudUser?.uid !== user.uid) return;
+            devicesPendingWrites = snapshot.metadata.hasPendingWrites;
+            if (snapshot.metadata.fromCache && !devicesServerReady) {
+              await mergeCachedCloudDevices(snapshot, user, generation);
+              updateSyncStatus();
+              return;
+            }
+            if (!devicesServerReady) {
+              const preserveLocal = await reconcileCloudDevices(user, snapshot, generation);
+              if (generation !== cloudSyncGeneration || cloudUser?.uid !== user.uid) return;
+              devicesServerReady = true;
+              if (!preserveLocal) await applyCloudDevices(snapshot, user, generation);
+            } else if (!snapshot.metadata.fromCache) {
+              await applyCloudDevices(snapshot, user, generation);
+            }
+            updateSyncStatus();
+          }).catch((error) => reportCloudError("Geräteliste konnte nicht synchronisiert werden", error));
+        }, (error) => reportCloudError("Geräte-Synchronisation fehlgeschlagen", error));
+        unsubscribeProfile = firebaseApi.onSnapshot(getUserProfileRef(user.uid), { includeMetadataChanges: true }, async (snapshot) => {
+          if (generation !== cloudSyncGeneration || cloudUser?.uid !== user.uid) return;
+          try {
+            profilePendingWrites = snapshot.metadata.hasPendingWrites;
+            if (snapshot.metadata.fromCache) {
+              const savedCloudOwner = await readSetting(CLOUD_OWNER_SETTING);
+              if (snapshot.exists() && (!savedCloudOwner?.value || savedCloudOwner.value === user.uid)) {
+                await applyCloudProfile(snapshot.data(), user, generation);
+              }
+              updateSyncStatus();
+              return;
+            }
+            if (snapshot.exists()) {
+              await applyCloudProfile(snapshot.data(), user, generation);
+            } else {
+              const profile = await getMigrationProfile(user.uid);
+              await firebaseApi.setDoc(getUserProfileRef(user.uid), profile, { merge: true });
+              await applyCloudProfile(profile, user, generation);
+            }
+            profileServerReady = true;
+            updateSyncStatus();
+          } catch (error) {
+            if (generation === cloudSyncGeneration && cloudUser?.uid === user.uid) {
+              reportCloudError("Profil konnte nicht synchronisiert werden", error);
+            }
+          }
+        }, (error) => reportCloudError("Profil-Synchronisation fehlgeschlagen", error));
+      }
+      function scheduleCloudProfileSave() {
+        if (!cloudUser || !firestore || applyingCloudProfile) return;
+        clearTimeout(profileSaveTimer);
+        const user = cloudUser;
+        profileSaveTimer = setTimeout(async () => {
+          try {
+            await firebaseApi.setDoc(getUserProfileRef(user.uid), await getLocalProfile(), { merge: true });
+          } catch (error) {
+            reportCloudError("Profiländerung konnte nicht synchronisiert werden", error);
+          }
+        }, 400);
+      }
+      function syncDeviceToCloud(device) {
+        if (!cloudUser || !firestore) return;
+        const user = cloudUser;
+        firebaseApi.setDoc(getUserDeviceRef(user.uid, device.id), device).catch((error) => {
+          if (cloudUser?.uid === user.uid) reportCloudError("Geräteänderung bleibt lokal gespeichert", error);
+        });
+      }
+      function deleteDeviceFromCloud(id) {
+        if (!cloudUser || !firestore) return;
+        const user = cloudUser;
+        firebaseApi.deleteDoc(getUserDeviceRef(user.uid, id)).catch((error) => {
+          if (cloudUser?.uid === user.uid) reportCloudError("Gerätelöschung konnte nicht synchronisiert werden", error);
+        });
+      }
+      async function clearCloudDevices() {
+        if (!cloudUser || !firestore) return;
+        const user = cloudUser;
+        const snapshot = await firebaseApi.getDocs(getUserDevicesRef(user.uid));
+        const refs = snapshot.docs.map((item) => item.ref);
+        for (let index = 0; index < refs.length; index += 450) {
+          const batch = firebaseApi.writeBatch(firestore);
+          refs.slice(index, index + 450).forEach((ref) => batch.delete(ref));
+          await batch.commit();
+        }
+      }
+      async function signInWithGoogle() {
+        try {
+          await initializeCloud();
+          const provider = new firebaseApi.GoogleAuthProvider();
+          const mobilePwa = window.matchMedia("(display-mode: standalone)").matches ||
+            navigator.standalone === true || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+          if (mobilePwa) {
+            await firebaseApi.signInWithRedirect(firebaseAuth, provider);
+            return;
+          }
+          try {
+            await firebaseApi.signInWithPopup(firebaseAuth, provider);
+          } catch (error) {
+            if (error.code !== "auth/popup-blocked") throw error;
+            await firebaseApi.signInWithRedirect(firebaseAuth, provider);
+          }
+        } catch (error) {
+          reportCloudError("Google-Anmeldung fehlgeschlagen", error);
+        }
+      }
+      async function signOutFromGoogle() {
+        try {
+          await firebaseApi.signOut(firebaseAuth);
+        } catch (error) {
+          reportCloudError("Abmelden fehlgeschlagen", error);
+        }
+      }
+      function mirrorLocalData() {
+        try {
+          try {
+            localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify(devices));
+          } catch (error) {
+            console.warn("Local storage quota reached; mirroring device records without photos.", error);
+            const devicesWithoutPhotos = devices.map(({ photo, ...device }) => device);
+            localStorage.setItem(DEVICE_STORAGE_KEY, JSON.stringify(devicesWithoutPhotos));
+          }
+          localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify({ ownerName: ownName, vehicleRegistration }));
+        } catch (error) {
+          console.error("Local storage mirror could not be updated.", error);
+          if (!storageMirrorWarningShown) {
+            storageMirrorWarningShown = true;
+            notify("Die lokale Zusatzsicherung konnte nicht aktualisiert werden; der vollständige Bestand bleibt in IndexedDB gespeichert.");
+          }
+        }
+      }
 
       function notify(message) {
         const toast = $("#toast");
@@ -377,6 +782,12 @@
         try {
           localStorage.setItem(VEHICLE_STORAGE_KEY, value);
           vehicleRegistration = value;
+          writeSetting("vehicleRegistration", value).catch((error) => {
+            console.error("Vehicle registration could not be stored in IndexedDB.", error);
+            notify("Das Fahrzeugkennzeichen konnte nicht in der lokalen Datenbank gesichert werden.");
+          });
+          scheduleCloudProfileSave();
+          mirrorLocalData();
         } catch (error) {
           console.error("Vehicle registration could not be saved", error);
           notify("Das Fahrzeugkennzeichen konnte nicht im lokalen Speicher gesichert werden.");
@@ -396,6 +807,7 @@
         if (legacyDevices.length) await Promise.all(legacyDevices.map(putDevice));
         devices.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
         renderDevices();
+        mirrorLocalData();
       }
       function renderDevices() {
         const query = normalize($("#list-search").value);
@@ -522,6 +934,7 @@
           await writeSetting("ownName", ownName);
         }
         $("#header-owner").textContent = ownName;
+        mirrorLocalData();
         return ownName;
       }
       async function openForm(device = {}) {
@@ -605,7 +1018,9 @@
           ownName = owner;
           await writeSetting("ownName", owner);
           $("#header-owner").textContent = ownName;
+          scheduleCloudProfileSave();
         }
+        syncDeviceToCloud(device);
         $("#device-dialog").close();
         await refreshDevices();
         renderSearch(serialNumber || onTrackCode);
@@ -789,6 +1204,7 @@
             createdAt: raw.createdAt || new Date().toISOString()
           };
           await putDevice(device);
+          syncDeviceToCloud(device);
           for (const identifier of [serialNumber, onTrackCode]) {
             if (identifier) existingByIdentifier.set(normalize(identifier), device);
           }
@@ -898,6 +1314,8 @@
 
       $("#scan-tab").addEventListener("click", () => showView("scan"));
       $("#fleet-tab").addEventListener("click", () => showView("fleet"));
+      $("#google-sign-in").addEventListener("click", signInWithGoogle);
+      $("#google-sign-out").addEventListener("click", signOutFromGoogle);
       $("#open-inventory").addEventListener("click", () => {
         showView("fleet");
         $("#fleet-tab").focus();
@@ -930,6 +1348,7 @@
         if (!devices.length || !window.confirm("Möchtest du wirklich alle gespeicherten Geräte unwiderruflich löschen?")) return;
         try {
           await clearDevices();
+          clearCloudDevices().catch((error) => reportCloudError("Geräte konnten nicht vollständig aus der Cloud gelöscht werden", error));
           await refreshDevices();
           $("#quick-search").value = "";
           $("#scan-result").innerHTML = "";
@@ -949,6 +1368,7 @@
           const device = await getDevice(remove.dataset.delete);
           if (device && window.confirm(`„${device.type}“ wirklich aus dem Bestand löschen?`)) {
             await deleteDevice(device.id);
+            deleteDeviceFromCloud(device.id);
             await refreshDevices();
             renderSearch($("#quick-search").value);
             notify("Gerät gelöscht.");
@@ -989,13 +1409,22 @@
         $("#install-app").hidden = false;
       });
       window.addEventListener("appinstalled", () => notify("App wurde installiert."));
-      window.addEventListener("online", () => { $("#offline-note").textContent = "Du bist online. Dein Bestand bleibt weiterhin nur auf diesem Gerät gespeichert."; });
-      window.addEventListener("offline", () => { $("#offline-note").textContent = "Offline-Modus: Dein Bestand ist lokal verfügbar. Kamera und Scanner sind einsatzbereit."; });
+      window.addEventListener("online", () => {
+        $("#offline-note").textContent = "Du bist online. Änderungen werden bei Google-Anmeldung mit deinen Geräten synchronisiert.";
+        updateSyncStatus();
+      });
+      window.addEventListener("offline", () => {
+        $("#offline-note").textContent = "Offline-Modus: Dein Bestand ist lokal verfügbar. Änderungen werden für die Cloud-Synchronisation vorgemerkt.";
+        updateSyncStatus();
+      });
       window.addEventListener("pagehide", () => { stopScanner(); });
 
       refreshDevices().catch((error) => notify(`Bestand konnte nicht geladen werden: ${error.message}`));
       getOwnName().catch((error) => notify(`Standardname konnte nicht geladen werden: ${error.message}`));
       loadVehicleRegistration();
+      initializeCloud().catch((error) => {
+        console.error("Firebase could not be initialized; local storage remains available.", error);
+      });
       if ("serviceWorker" in navigator && location.protocol !== "file:") {
         navigator.serviceWorker.register("./sw.js").catch((error) => {
           console.error("Service Worker registration failed", error);
