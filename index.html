@@ -287,6 +287,10 @@
       const DEVICE_STORAGE_KEY = "hilti-inventar-devices";
       const PROFILE_STORAGE_KEY = "hilti-inventar-profile";
       const CLOUD_OWNER_SETTING = "cloudOwnerUid";
+      // OAuth-Web-Client-ID (Google Cloud Console → APIs & Dienste → Anmeldedaten →
+      // "Web client (auto created by Google Service)"). Endet auf .apps.googleusercontent.com.
+      // Der GitHub-Pages-Origin muss dort unter "Autorisierte JavaScript-Quellen" stehen.
+      const GOOGLE_CLIENT_ID = "417280282891-fg86068ls38c5ed9r33nj68ve3hhpehj.apps.googleusercontent.com";
       const UNSYNCED_IDS_SETTING = "unsyncedDeviceIds";
       const PENDING_DELETE_IDS_SETTING = "pendingDeleteDeviceIds";
       const firebaseConfig = {
@@ -748,20 +752,52 @@
         }
         unmarkPendingDelete(localIds);
       }
+      let gsiPromise = null;
+      function loadGoogleIdentity() {
+        if (window.google?.accounts?.oauth2) return Promise.resolve();
+        if (gsiPromise) return gsiPromise;
+        gsiPromise = new Promise((resolve, reject) => {
+          const script = document.createElement("script");
+          script.src = "https://accounts.google.com/gsi/client";
+          script.async = true;
+          script.onload = () => window.google?.accounts?.oauth2 ? resolve() : reject(new Error("Google-Anmeldung konnte nicht geladen werden."));
+          script.onerror = () => reject(new Error("Google-Anmeldung konnte nicht geladen werden."));
+          document.head.appendChild(script);
+        }).catch((error) => { gsiPromise = null; throw error; });
+        return gsiPromise;
+      }
+      // Login direkt von dieser Seite aus (kein Umweg über firebaseapp.com), Ergebnis geht an Firebase.
+      async function signInWithGoogleIdentity() {
+        await loadGoogleIdentity();
+        const token = await new Promise((resolve, reject) => {
+          const client = window.google.accounts.oauth2.initTokenClient({
+            client_id: GOOGLE_CLIENT_ID,
+            scope: "openid email profile",
+            callback: (response) => response.access_token ? resolve(response.access_token) : reject(new Error(response.error_description || response.error || "Anmeldung abgebrochen.")),
+            error_callback: (error) => reject(Object.assign(new Error(error?.message || "Anmeldefenster konnte nicht geöffnet werden."), { gsiType: error?.type }))
+          });
+          client.requestAccessToken({ prompt: "select_account" });
+        });
+        const credential = firebaseApi.GoogleAuthProvider.credential(null, token);
+        await firebaseApi.signInWithCredential(firebaseAuth, credential);
+      }
       async function signInWithGoogle() {
         try {
           await initializeCloud();
-          const provider = new firebaseApi.GoogleAuthProvider();
-          const mobilePwa = window.matchMedia("(display-mode: standalone)").matches ||
-            navigator.standalone === true || /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-          if (mobilePwa) {
-            await firebaseApi.signInWithRedirect(firebaseAuth, provider);
-            return;
+          if (GOOGLE_CLIENT_ID) {
+            try {
+              await signInWithGoogleIdentity();
+              return;
+            } catch (error) {
+              if (error.gsiType === "popup_closed") return;
+              console.error("Direkte Google-Anmeldung fehlgeschlagen, versuche Firebase-Anmeldung.", error);
+            }
           }
+          const provider = new firebaseApi.GoogleAuthProvider();
           try {
             await firebaseApi.signInWithPopup(firebaseAuth, provider);
           } catch (error) {
-            if (error.code !== "auth/popup-blocked") throw error;
+            if (error.code === "auth/popup-closed-by-user" || error.code === "auth/cancelled-popup-request") return;
             await firebaseApi.signInWithRedirect(firebaseAuth, provider);
           }
         } catch (error) {
