@@ -287,6 +287,8 @@
       const DEVICE_STORAGE_KEY = "hilti-inventar-devices";
       const PROFILE_STORAGE_KEY = "hilti-inventar-profile";
       const CLOUD_OWNER_SETTING = "cloudOwnerUid";
+      const UNSYNCED_IDS_SETTING = "unsyncedDeviceIds";
+      const PENDING_DELETE_IDS_SETTING = "pendingDeleteDeviceIds";
       const firebaseConfig = {
         apiKey: "AIzaSyCClXzcLf93Bz7RWbKleQESN5HxP5H4tpY",
         authDomain: "hilti-inventar.firebaseapp.com",
@@ -367,6 +369,28 @@
       const clearDevices = () => store("devices", "readwrite", (items) => items.clear());
       const readSetting = (key) => store("settings", "readonly", (items) => items.get(key));
       const writeSetting = (key, value) => store("settings", "readwrite", (items) => items.put({ key, value }));
+
+      // Merkt sich lokal, welche Geräte noch nicht in der Cloud bestätigt sind (Upload)
+      // bzw. noch aus der Cloud gelöscht werden müssen. Nur damit darf der Login-Abgleich
+      // lokale Daten hochladen oder entfernen – ein reiner "lokal vorhanden, Cloud leer"-Vergleich
+      // würde auf einem zweiten Gerät anderswo gelöschte Geräte wieder hochladen.
+      let idSetQueue = Promise.resolve();
+      async function readIdSet(key) {
+        const saved = await readSetting(key);
+        return new Set(Array.isArray(saved?.value) ? saved.value.map(String) : []);
+      }
+      function updateIdSet(key, mutate) {
+        idSetQueue = idSetQueue.then(async () => {
+          const ids = await readIdSet(key);
+          mutate(ids);
+          await writeSetting(key, [...ids]);
+        }).catch((error) => console.error("Sync-Marker konnte nicht gespeichert werden.", error));
+        return idSetQueue;
+      }
+      const markUnsynced = (ids) => updateIdSet(UNSYNCED_IDS_SETTING, (set) => ids.forEach((id) => set.add(String(id))));
+      const unmarkUnsynced = (ids) => updateIdSet(UNSYNCED_IDS_SETTING, (set) => ids.forEach((id) => set.delete(String(id))));
+      const markPendingDelete = (ids) => updateIdSet(PENDING_DELETE_IDS_SETTING, (set) => ids.forEach((id) => set.add(String(id))));
+      const unmarkPendingDelete = (ids) => updateIdSet(PENDING_DELETE_IDS_SETTING, (set) => ids.forEach((id) => set.delete(String(id))));
 
       function setCloudStatus(message, connected = false) {
         const status = $("#sync-status");
@@ -497,18 +521,46 @@
       }
       async function reconcileCloudDevices(user, snapshot, generation) {
         const remoteDevices = snapshot.docs.map((item) => item.data());
-        const localDevices = await getMigrationDevices(user.uid);
-        const remoteIds = new Set(remoteDevices.map((device) => String(device.id || "")));
-        const missingDevices = localDevices.filter((device) => !remoteIds.has(String(device.id)));
+        const remoteById = new Map(remoteDevices.map((device) => [String(device.id || ""), device]));
+        const savedCloudOwner = await readSetting(CLOUD_OWNER_SETTING);
+        const firstLinkOfThisDevice = !savedCloudOwner?.value;
+        const [localDevices, unsyncedIds, pendingDeleteIds] = await Promise.all([
+          getMigrationDevices(user.uid),
+          readIdSet(UNSYNCED_IDS_SETTING),
+          readIdSet(PENDING_DELETE_IDS_SETTING)
+        ]);
+        // Hochladen nur, was die Cloud nicht kennt UND lokal neu/ungesichert ist.
+        // Erstes Verknüpfen dieses Geräts mit dem Konto: alles Lokale ist "neu" (Migration).
+        // Danach ist die Cloud maßgeblich: ein Gerät, das lokal existiert, in der Cloud aber fehlt,
+        // wurde woanders gelöscht und wird NICHT wieder hochgeladen.
+        const toUpload = localDevices.filter((device) => {
+          const id = String(device.id);
+          if (pendingDeleteIds.has(id)) return false;
+          const remote = remoteById.get(id);
+          if (!remote) return firstLinkOfThisDevice || unsyncedIds.has(id);
+          return unsyncedIds.has(id) && String(device.updatedAt || "") > String(remote.updatedAt || "");
+        });
+        const toDeleteRemote = [...pendingDeleteIds].filter((id) => remoteById.has(id));
         const localProfile = await getMigrationProfile(user.uid);
         const profileSnapshot = await firebaseApi.getDoc(getUserProfileRef(user.uid));
         if (generation !== cloudSyncGeneration || cloudUser?.uid !== user.uid) return false;
         const shouldUploadProfile = !profileSnapshot.exists();
-        if (missingDevices.length || shouldUploadProfile) {
-          await commitDeviceBatches(user.uid, missingDevices, shouldUploadProfile ? localProfile : null);
+        if (toUpload.length || shouldUploadProfile) {
+          await commitDeviceBatches(user.uid, toUpload, shouldUploadProfile ? localProfile : null);
+        }
+        if (toDeleteRemote.length) {
+          for (let index = 0; index < toDeleteRemote.length; index += 450) {
+            const batch = firebaseApi.writeBatch(firestore);
+            toDeleteRemote.slice(index, index + 450).forEach((id) => batch.delete(getUserDeviceRef(user.uid, id)));
+            await batch.commit();
+          }
         }
         await writeSetting(CLOUD_OWNER_SETTING, user.uid);
-        return remoteDevices.length === 0 && missingDevices.length > 0;
+        await unmarkUnsynced(toUpload.map((device) => device.id));
+        await unmarkPendingDelete([...pendingDeleteIds]);
+        // Wurde etwas geschrieben, kommt direkt ein frischer Snapshot; diesen veralteten nicht anwenden,
+        // sonst verschwinden die gerade hochgeladenen Geräte kurz lokal.
+        return toUpload.length > 0 || toDeleteRemote.length > 0;
       }
       async function replaceLocalDevices(remoteDevices, isCurrent = () => true) {
         const db = await dbPromise;
@@ -660,20 +712,31 @@
         }, 400);
       }
       function syncDeviceToCloud(device) {
+        // Erst vormerken, dann schreiben: ohne Login (oder bei Fehler) lädt der nächste Login es hoch.
+        markUnsynced([device.id]);
+        unmarkPendingDelete([device.id]);
         if (!cloudUser || !firestore) return;
         const user = cloudUser;
-        firebaseApi.setDoc(getUserDeviceRef(user.uid, device.id), device).catch((error) => {
+        firebaseApi.setDoc(getUserDeviceRef(user.uid, device.id), device).then(() => {
+          unmarkUnsynced([device.id]);
+        }).catch((error) => {
           if (cloudUser?.uid === user.uid) reportCloudError("Geräteänderung bleibt lokal gespeichert", error);
         });
       }
       function deleteDeviceFromCloud(id) {
+        unmarkUnsynced([id]);
+        markPendingDelete([id]);
         if (!cloudUser || !firestore) return;
         const user = cloudUser;
-        firebaseApi.deleteDoc(getUserDeviceRef(user.uid, id)).catch((error) => {
+        firebaseApi.deleteDoc(getUserDeviceRef(user.uid, id)).then(() => {
+          unmarkPendingDelete([id]);
+        }).catch((error) => {
           if (cloudUser?.uid === user.uid) reportCloudError("Gerätelöschung konnte nicht synchronisiert werden", error);
         });
       }
-      async function clearCloudDevices() {
+      async function clearCloudDevices(localIds = []) {
+        unmarkUnsynced(localIds);
+        markPendingDelete(localIds);
         if (!cloudUser || !firestore) return;
         const user = cloudUser;
         const snapshot = await firebaseApi.getDocs(getUserDevicesRef(user.uid));
@@ -683,6 +746,7 @@
           refs.slice(index, index + 450).forEach((ref) => batch.delete(ref));
           await batch.commit();
         }
+        unmarkPendingDelete(localIds);
       }
       async function signInWithGoogle() {
         try {
@@ -1347,8 +1411,9 @@
       $("#delete-all").addEventListener("click", async () => {
         if (!devices.length || !window.confirm("Möchtest du wirklich alle gespeicherten Geräte unwiderruflich löschen?")) return;
         try {
+          const idsToDelete = devices.map((device) => String(device.id));
           await clearDevices();
-          clearCloudDevices().catch((error) => reportCloudError("Geräte konnten nicht vollständig aus der Cloud gelöscht werden", error));
+          clearCloudDevices(idsToDelete).catch((error) => reportCloudError("Geräte konnten nicht vollständig aus der Cloud gelöscht werden", error));
           await refreshDevices();
           $("#quick-search").value = "";
           $("#scan-result").innerHTML = "";
